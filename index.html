@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nani Anime - 歷年新番季度分類瀏覽</title>
+
+  <!-- CSS 獨立樣式檔 -->
+  <link rel="stylesheet" href="css/style.css">
+
+  <!-- 引入 OpenCC 繁簡轉換器 (附帶 unpkg 備用 CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/opencc-js@1.4.1/dist/umd/full.js"></script>
+  <script>
+    if (typeof OpenCC === 'undefined') {
+      console.warn('jsDelivr 加載 OpenCC 失敗，嘗試 unpkg 備用...');
+      document.write('<script src="https://unpkg.com/opencc-js@1.4.1/dist/umd/full.js"><\/script>');
+    }
+  </script>
+</head>
+
+<body>
+
+  <div class="container">
+    <header>
+      <h1>Nani Anime</h1>
+      <p>1970 ~ 2027 歷年新番季度分類瀏覽（Bangumi API）</p>
+    </header>
+
+    <!-- 主導覽頁籤 -->
+    <div class="main-nav">
+      <button class="nav-btn active" id="tabBrowseBtn">📅 按月份瀏覽</button>
+      <button class="nav-btn" id="tabSearchBtn">🔍 關鍵字搜尋</button>
+    </div>
+
+    <!-- 面板 1：按月份瀏覽 -->
+    <div class="tab-content active" id="paneBrowse">
+      <div class="browse-controls">
+        <div class="year-select-wrapper">
+          <label for="yearSelect">選擇年份：</label>
+          <select id="yearSelect" class="year-select">
+            <!-- 年份選單將由 JavaScript 動態生成 (1970 ~ 2026) -->
+          </select>
+        </div>
+        <div class="month-tabs" id="monthTabs">
+          <!-- 12 個月份按鈕 -->
+        </div>
+      </div>
+    </div>
+
+    <!-- 面板 2：關鍵字搜尋 -->
+    <div class="tab-content" id="paneSearch">
+      <div class="search-box-wrapper">
+        <input type="text" id="searchInput" placeholder="輸入想搜尋的動畫名稱..." />
+        <button id="searchBtn">搜尋</button>
+      </div>
+    </div>
+
+    <!-- 狀態與提示訊息 -->
+    <div class="status-message" id="statusMessage">載入動畫資料庫中...</div>
+
+    <!-- 網格列表 -->
+    <div class="anime-grid" id="animeGrid"></div>
+  </div>
+
+  <!-- 詳細資訊彈窗 -->
+  <div class="modal" id="detailModal">
+    <div class="modal-content">
+      <button class="close-btn" id="closeModal">&times;</button>
+      <div class="modal-body">
+        <div class="modal-body-top">
+          <div class="modal-poster">
+            <img id="modalImg" src="" alt="Poster">
+          </div>
+          <div class="modal-info">
+            <h2 class="modal-title" id="modalTitle">載入中...</h2>
+            <p class="modal-subtitle" id="modalSubtitle"></p>
+            <div class="modal-meta">
+              <div class="meta-item"><span>首播日期：</span><strong id="modalDate">--</strong></div>
+              <div class="meta-item"><span>評分：</span><strong id="modalRating">--</strong></div>
+              <div class="meta-item"><span>話數：</span><strong id="modalEps">--</strong></div>
+              <div class="meta-item"><span>類型：</span><strong id="modalType">TV 動畫</strong></div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-desc">
+          <h3 class="modal-summary-title">劇情簡介</h3>
+          <p class="modal-summary-content" id="modalSummary">載入中...</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- JavaScript 模組依序引入 -->
+  <script src="js/utils.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/app.js"></script>
+</body>
+
+</html>
