@@ -25,12 +25,16 @@
   };
 
   const normalizeMediaType = (rawType, rawPlatform = '') => {
-    const val = `${rawType || ''} ${rawPlatform || ''}`.toLowerCase();
-    if (val.includes('movie') || val.includes('劇場') || val.includes('剧场')) return 'movie';
-    if (val.includes('ova') || val.includes('oad')) return 'ova';
-    if (val.includes('web')) return 'web';
-    if (val.includes('tv')) return 'tv';
-    return 'other';
+    const parseSingle = (str) => {
+      const v = String(str || '').toLowerCase();
+      if (!v) return null;
+      if (v.includes('movie') || v.includes('劇場') || v.includes('剧场')) return 'movie';
+      if (v.includes('ova') || v.includes('oad')) return 'ova';
+      if (v.includes('web')) return 'web';
+      if (v.includes('tv')) return 'tv';
+      return null;
+    };
+    return parseSingle(rawType) || parseSingle(rawPlatform) || 'other';
   };
 
   const setDatabase = ({ items = [], siteMeta: nextSiteMeta = {} } = {}) => {
@@ -44,7 +48,21 @@
     const maxYear = new Date().getFullYear() + 2;
     const seasonKeys = new Set();
 
+    const buildSearchText = (item) =>
+      [
+        item.title,
+        ...(item.titleTranslate?.['zh-Hant'] ?? []),
+        ...(item.titleTranslate?.['zh-Hans'] ?? []),
+      ]
+        .filter(Boolean)
+        .join('\n')
+        .toLowerCase();
+
     for (const item of allItems) {
+      if (!item._searchText) {
+        item._searchText = buildSearchText(item);
+      }
+
       const bgmSite = item?.sites?.find((s) => s.site === 'bangumi');
       if (bgmSite?.id) {
         bgmIdMap.set(String(bgmSite.id), item);
@@ -284,14 +302,7 @@
 
     const matches = [];
     for (const item of allItems) {
-      const titles = [
-        item.title,
-        ...(item.titleTranslate?.['zh-Hant'] ?? []),
-        ...(item.titleTranslate?.['zh-Hans'] ?? []),
-      ].filter(Boolean);
-
-      const hit = titles.some((t) => String(t).toLowerCase().includes(q));
-      if (hit) {
+      if (item._searchText && item._searchText.includes(q)) {
         matches.push(item);
         if (matches.length >= limit) break;
       }
@@ -307,9 +318,28 @@
 
   const filterEntryList = (
     entries,
-    { mediaType = 'all', platform = 'all', query = '', hideWatched = false } = {}
+    {
+      mediaType = 'all',
+      mediaTypes = null,
+      platform = 'all',
+      platforms = null,
+      query = '',
+      hideWatched = false,
+    } = {}
   ) => {
     const q = String(query || '').trim().toLowerCase();
+    const typeSet =
+      mediaTypes instanceof Set && mediaTypes.size > 0
+        ? mediaTypes
+        : mediaType && mediaType !== 'all'
+          ? new Set([mediaType])
+          : null;
+    const platformSet =
+      platforms instanceof Set && platforms.size > 0
+        ? platforms
+        : platform && platform !== 'all'
+          ? new Set([platform])
+          : null;
 
     return entries.filter(({ item, previewDetails }) => {
       const bgmId = getItemBgmId(item);
@@ -318,24 +348,26 @@
         return false;
       }
 
-      if (mediaType && mediaType !== 'all') {
+      if (typeSet) {
         const normalized = normalizeMediaType(item.type, previewDetails?.platform);
-        if (normalized !== mediaType) return false;
+        if (!typeSet.has(normalized)) return false;
       }
 
-      if (platform && platform !== 'all') {
-        const hasSite = Array.isArray(item.sites) && item.sites.some((s) => s.site === platform);
+      if (platformSet) {
+        const hasSite =
+          Array.isArray(item.sites) && item.sites.some((s) => platformSet.has(s.site));
         if (!hasSite) return false;
       }
 
       if (q) {
-        const candidates = [
-          item.title,
-          previewDetails?.title,
-          ...(item.titleTranslate?.['zh-Hant'] ?? []),
-          ...(item.titleTranslate?.['zh-Hans'] ?? []),
-        ].filter(Boolean);
-        if (!candidates.some((t) => String(t).toLowerCase().includes(q))) {
+        const baseMatch = item._searchText
+          ? item._searchText.includes(q)
+          : String(item.title || '').toLowerCase().includes(q);
+        const previewMatch =
+          !baseMatch &&
+          previewDetails?.title &&
+          String(previewDetails.title).toLowerCase().includes(q);
+        if (!baseMatch && !previewMatch) {
           return false;
         }
       }

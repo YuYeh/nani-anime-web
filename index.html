@@ -71,9 +71,19 @@
         <div class="season-nav-bar">
           <button type="button" class="step-btn" id="prevSeasonBtn">◀ 上一季</button>
           <div class="year-select-wrapper">
-            <label for="yearSelect">年份：</label>
-            <select id="yearSelect" class="year-select"></select>
-            <button type="button" class="order-toggle-btn" id="yearOrderToggleBtn" title="切換年份排序方向（新→舊 / 舊→新）" aria-label="切換年份排序方向">↓ 新→舊</button>
+            <div class="year-picker" id="yearPicker">
+              <button type="button" class="year-picker-trigger" id="yearPickerBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="yearPickerPopover">
+                <span id="yearPickerLabel">2026 年</span>
+                <span class="year-picker-caret" aria-hidden="true">▾</span>
+              </button>
+              <div class="year-picker-popover" id="yearPickerPopover" role="dialog" aria-label="選擇年份" hidden>
+                <div class="year-picker-head">
+                  <div class="decade-tabs" id="decadeTabs" role="tablist" aria-label="選擇年代"></div>
+                  <button type="button" class="order-toggle-btn" id="yearOrderToggleBtn" title="切換年份排序方向（新→舊 / 舊→新）" aria-label="切換年份排序方向">↓ 新→舊</button>
+                </div>
+                <div class="year-grid" id="yearGrid"></div>
+              </div>
+            </div>
           </div>
           <button type="button" class="step-btn" id="nextSeasonBtn">下一季 ▶</button>
           <button type="button" class="step-btn today-btn" id="currentSeasonBtn">本季</button>
@@ -81,22 +91,22 @@
         <div class="month-tabs" id="monthTabs" role="group" aria-label="選擇季度"></div>
 
         <!-- 季內篩選、完整片單與排序工具列 -->
-        <div class="filter-toolbar" id="browseFilterToolbar">
+        <div class="filter-toolbar">
           <div class="filter-row">
-            <div class="pill-group" id="regionPills" role="group" aria-label="動畫地區分類">
+            <div class="pill-group" id="regionPills" role="group" aria-label="動畫地區分類（可複選）" title="可點擊複選多個地區（預設日漫）">
               <button type="button" class="filter-pill active" data-region="jp">日漫</button>
               <button type="button" class="filter-pill" data-region="cn">國漫</button>
               <button type="button" class="filter-pill" data-region="west">歐美</button>
               <button type="button" class="filter-pill" data-region="all">全部地區</button>
             </div>
-            <div class="pill-group" id="mediaTypePills" role="group" aria-label="動畫類型篩選">
+            <div class="pill-group" id="mediaTypePills" role="group" aria-label="動畫類型篩選（可複選）" title="可點擊複選多個類型">
               <button type="button" class="filter-pill active" data-type="all">全部類型</button>
               <button type="button" class="filter-pill" data-type="tv">TV</button>
               <button type="button" class="filter-pill" data-type="movie">劇場版</button>
               <button type="button" class="filter-pill" data-type="ova">OVA</button>
               <button type="button" class="filter-pill" data-type="web">WEB</button>
             </div>
-            <div class="pill-group" id="platformPills" role="group" aria-label="串流平台篩選">
+            <div class="pill-group" id="platformPills" role="group" aria-label="串流平台篩選（可複選）" title="可點擊複選多個串流平台">
               <button type="button" class="filter-pill active" data-platform="all">全部平台</button>
               <button type="button" class="filter-pill" data-platform="bahamut">動畫瘋</button>
               <button type="button" class="filter-pill" data-platform="netflix">Netflix</button>
@@ -120,6 +130,11 @@
             <button type="button" class="toggle-chip mobile-only-btn" id="mobileColsToggleBtn" aria-pressed="false" title="切換手機版雙欄／單欄排版">▭ 單欄大圖</button>
             <button type="button" class="toggle-chip active" id="completeCatalogToggle" aria-pressed="true" title="自動合併 Bangumi 官方完整該季條目（補齊老番、劇場版、OVA與非日系作品）">📚 完整片單</button>
             <button type="button" class="toggle-chip" id="hideWatchedToggle" aria-pressed="false" title="隱藏已標記看過的動畫">🙈 隱藏已看過</button>
+            <label class="toggle-chip multi-select-toggle" title="勾選後可複選多個地區、類型與串流平台">
+              <input type="checkbox" id="multiSelectToggle" />
+              <span>複選篩選</span>
+            </label>
+            <button type="button" class="toggle-chip reset-filter-btn" id="resetBrowseFiltersBtn" title="重設類型、平台、快篩與隱藏已看過條件" hidden>↺ 重設篩選</button>
             <button type="button" class="toggle-chip dice-btn" id="browseRandomBtn" title="從目前篩選清單中隨機抽一部">🎲 隨機抽番</button>
           </div>
 
@@ -133,8 +148,8 @@
     <section class="tab-content" id="paneDiscover" role="tabpanel" aria-labelledby="tabDiscoverBtn" hidden>
       <div class="browse-controls discover-controls">
         <div class="discover-tags-wrap">
-          <span class="discover-label">題材標籤：</span>
-          <div class="pill-group" id="discoverTagPills" role="group" aria-label="選擇題材標籤">
+          <span class="discover-label">題材標籤（可複選）：</span>
+          <div class="pill-group" id="discoverTagPills" role="group" aria-label="選擇題材標籤（可複選）">
             <button type="button" class="filter-pill active" data-tag="">不限題材</button>
             <button type="button" class="filter-pill" data-tag="奇幻">奇幻</button>
             <button type="button" class="filter-pill" data-tag="战斗">戰鬥</button>
@@ -184,6 +199,10 @@
             <option value="rank">依全站排名</option>
           </select>
           <button type="button" class="toggle-chip" id="discoverHideWatchedToggle" aria-pressed="false">🙈 隱藏已看過</button>
+          <label class="toggle-chip multi-select-toggle" title="勾選後可複選多個題材標籤做交集搜尋">
+            <input type="checkbox" id="discoverMultiSelectToggle" />
+            <span>複選題材</span>
+          </label>
           <button type="button" class="toggle-chip dice-btn" id="discoverRandomBtn">🎲 幫我抽一部！</button>
         </div>
       </div>
@@ -320,6 +339,10 @@
             <summary>查看外語原文</summary>
             <p class="modal-original-content" id="modalOriginalContent"></p>
           </details>
+          <div class="modal-relations" id="modalRelations" hidden>
+            <h4 class="modal-relations-title">🔗 同系列關聯動畫</h4>
+            <div class="modal-relations-list" id="modalRelationsList"></div>
+          </div>
         </div>
       </div>
       </div>
@@ -357,6 +380,7 @@
   <script defer src="js/store.js"></script>
   <script defer src="js/api.js"></script>
   <script defer src="js/modal.js"></script>
+  <script defer src="js/spotlight.js"></script>
   <script defer src="js/ui.js"></script>
   <script defer src="js/app.js"></script>
 </body>

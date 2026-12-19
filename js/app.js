@@ -11,7 +11,6 @@
     getCurrentMode,
     getLastSearchKeyword,
     goToCurrentSeason,
-    handleYearChange,
     initUI,
     isModalOpen,
     refreshTitlesAfterOpenCC,
@@ -285,11 +284,7 @@
       });
     });
 
-    // 年份與季度切換（頂部與底部）
-    dom.yearSelect.addEventListener('change', (e) => {
-      handleYearChange(e.target.value);
-    });
-
+    // 季度切換（頂部與底部；年份選擇由 ui.js 年份彈出面板處理）
     dom.prevSeasonBtn.addEventListener('click', () => stepSeason(-1));
     dom.nextSeasonBtn.addEventListener('click', () => stepSeason(1));
     dom.currentSeasonBtn.addEventListener('click', () => goToCurrentSeason());

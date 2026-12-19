@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const { fetchSubjectDetailsLive } = window.NaniAnime.api;
+  const { fetchSubjectDetailsLive, fetchSubjectRelations } = window.NaniAnime.api;
   const { getSiteMeta, getWatchStatus, toggleWatchStatus } = window.NaniAnime.store;
   const {
     PLACEHOLDER_IMAGE,
@@ -47,6 +47,8 @@
     modalSummarySource: document.getElementById('modalSummarySource'),
     modalOriginalDetails: document.getElementById('modalOriginalDetails'),
     modalOriginalContent: document.getElementById('modalOriginalContent'),
+    modalRelations: document.getElementById('modalRelations'),
+    modalRelationsList: document.getElementById('modalRelationsList'),
   };
 
   let activeModalController = null;
@@ -57,6 +59,7 @@
   // 當前彈窗狀態與連續翻閱回呼
   let activeSnapshot = null;
   let activeOnWatchChange = null;
+  let activeOnTagClick = null;
   let galleryState = null; // { index, total, onNavigate(nextIndex) }
 
   // ============================================================================
@@ -222,13 +225,70 @@
 
     const fragment = document.createDocumentFragment();
     tags.forEach((tag) => {
-      const chip = document.createElement('span');
+      const chip = document.createElement('button');
+      chip.type = 'button';
       chip.className = 'tag-chip';
-      chip.textContent = tag;
+      chip.textContent = `# ${tag}`;
+      chip.title = `探索更多「${tag}」高分動畫`;
+      chip.addEventListener('click', () => {
+        if (typeof activeOnTagClick === 'function') {
+          const handler = activeOnTagClick;
+          closeDetailModal();
+          handler(tag);
+        }
+      });
       fragment.appendChild(chip);
     });
     el.replaceChildren(fragment);
     el.hidden = false;
+  };
+
+  const renderRelations = (relations) => {
+    const wrap = modalDom.modalRelations;
+    const listEl = modalDom.modalRelationsList;
+    if (!wrap || !listEl) return;
+
+    if (!Array.isArray(relations) || relations.length === 0) {
+      listEl.replaceChildren();
+      wrap.hidden = true;
+      return;
+    }
+
+    const fragment = document.createDocumentFragment();
+    relations.forEach((rel) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'relation-chip';
+      btn.title = `${rel.relation}：${rel.title}`;
+
+      const badge = document.createElement('span');
+      badge.className = 'relation-type';
+      badge.textContent = rel.relation;
+
+      const name = document.createElement('span');
+      name.className = 'relation-name';
+      name.textContent = rel.title;
+
+      btn.append(badge, name);
+      btn.addEventListener('click', () => {
+        openDetailModal({
+          bgmId: rel.id,
+          title: rel.title,
+          originalTitle: rel.originalTitle,
+          fallbackDate: rel.begin ? rel.begin.slice(0, 10) : '不詳',
+          fallbackImageSrc: rel.image || '',
+          sites: rel.sites,
+          gallery: null,
+          onWatchChange: activeOnWatchChange,
+          onTagClick: activeOnTagClick,
+          isGalleryStep: true,
+        });
+      });
+      fragment.appendChild(btn);
+    });
+
+    listEl.replaceChildren(fragment);
+    wrap.hidden = false;
   };
 
   const renderLinks = (sites, bgmId) => {
@@ -369,6 +429,7 @@
     galleryState = null;
     activeSnapshot = null;
     activeOnWatchChange = null;
+    activeOnTagClick = null;
 
     if (modalHistoryPushed && !fromPopState) {
       modalHistoryPushed = false;
@@ -401,6 +462,7 @@
     triggerElement = null,
     gallery = null,
     onWatchChange = null,
+    onTagClick = null,
     isGalleryStep = false,
   } = {}) => {
     if (activeModalController) {
@@ -425,6 +487,7 @@
         }
       : null;
     activeOnWatchChange = typeof onWatchChange === 'function' ? onWatchChange : null;
+    activeOnTagClick = typeof onTagClick === 'function' ? onTagClick : null;
     galleryState = gallery;
     syncGalleryNav();
     syncModalWatchButtons(bgmId);
@@ -441,6 +504,7 @@
     renderStaff([]);
     renderTags([]);
     renderLinks(sites, bgmId);
+    renderRelations([]);
     setSummarySourceBadge('none');
     renderOriginalBlock(null);
 
@@ -473,15 +537,24 @@
       return;
     }
 
+    const controller = new AbortController();
+    activeModalController = controller;
+    const { signal } = controller;
+
+    // 非阻塞懶載入同系列關聯動畫（前傳／續篇／劇場版）
+    fetchSubjectRelations(bgmId, { signal })
+      .then((rels) => {
+        if (!signal.aborted && isModalOpen()) {
+          renderRelations(rels);
+        }
+      })
+      .catch(() => {});
+
     const cached = getCachedSubject(bgmId);
     if (cached && !cached.needsTranslation) {
       applyDataToModal(cached, fallbackDate);
       return;
     }
-
-    const controller = new AbortController();
-    activeModalController = controller;
-    const { signal } = controller;
 
     try {
       if (fallbackDetails) {

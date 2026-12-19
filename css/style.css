@@ -273,6 +273,8 @@ header {
 }
 
 .browse-controls {
+  position: relative;
+  z-index: 20;
   margin-bottom: 1.75rem;
   padding: 1.35rem 1.5rem;
   border: 1px solid var(--card-border);
@@ -351,15 +353,159 @@ header {
   }
 }
 
-.year-select {
-  padding: 0.48rem 1.25rem;
+.year-picker {
+  position: relative;
+  display: inline-block;
+}
+
+.year-picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.5rem 1.15rem;
   border: 1px solid var(--card-border);
-  border-radius: 10px;
-  outline: none;
-  background: #1e1f29;
+  border-radius: var(--radius-md);
+  background: var(--surface-input);
   color: var(--text-main);
   font-size: 1.05rem;
+  font-weight: 700;
   cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+
+  &:hover,
+  &[aria-expanded="true"] {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+
+  &[aria-expanded="true"] .year-picker-caret {
+    transform: rotate(180deg);
+  }
+}
+
+.year-picker-caret {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  transition: transform 0.2s ease;
+}
+
+.year-picker-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 50%;
+  z-index: 120;
+  width: min(390px, 92vw);
+  transform: translateX(-50%);
+  padding: 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--card-border));
+  border-radius: 18px;
+  background: var(--surface-elevated);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.52);
+  animation: yearPopIn 0.16s ease;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+@keyframes yearPopIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.year-picker-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid var(--card-border);
+}
+
+.decade-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.decade-btn {
+  padding: 0.28rem 0.58rem;
+  border: 1px solid var(--card-border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.18s ease;
+
+  &:hover {
+    border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+    color: var(--text-main);
+  }
+
+  &.active {
+    border-color: transparent;
+    background: var(--accent);
+    color: #fff;
+  }
+}
+
+.year-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.year-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.12rem;
+  padding: 0.52rem 0.25rem;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text-main);
+  cursor: pointer;
+  transition: all 0.18s ease;
+
+  &:hover {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+
+  &.active {
+    border-color: transparent;
+    background: var(--accent-grad);
+    color: #fff;
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 32%, transparent);
+
+    & .year-cell-count {
+      color: rgba(255, 255, 255, 0.82);
+    }
+  }
+}
+
+.year-cell-num {
+  font-size: 0.92rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.year-cell-count {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .month-tabs {
@@ -532,6 +678,33 @@ header {
     border-color: color-mix(in srgb, var(--accent) 55%, transparent);
     background: color-mix(in srgb, var(--accent) 22%, transparent);
     color: #f3e8ff;
+  }
+}
+
+.multi-select-toggle {
+  user-select: none;
+
+  & input[type="checkbox"] {
+    width: 14px;
+    height: 14px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+}
+
+.reset-filter-btn {
+  border-color: rgba(248, 113, 113, 0.35);
+  background: rgba(248, 113, 113, 0.12);
+  color: #fca5a5;
+
+  &:hover {
+    border-color: rgba(248, 113, 113, 0.65);
+    background: rgba(248, 113, 113, 0.22);
+    color: #fff;
+  }
+
+  &[hidden] {
+    display: none;
   }
 }
 
@@ -1614,12 +1787,21 @@ header {
 }
 
 .tag-chip {
-  padding: 0.2rem 0.58rem;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 0.22rem 0.6rem;
+  border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(255, 255, 255, 0.045);
   color: var(--text-muted);
   font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+
+  &:hover {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    color: var(--text-main);
+  }
 }
 
 .modal-links {
@@ -1876,7 +2058,16 @@ header {
     box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
   }
 
-  & .year-select,
+  & .year-picker-popover {
+    background: #ffffff;
+    box-shadow: 0 16px 38px rgba(15, 23, 42, 0.16);
+  }
+
+  & .decade-btn:not(.active),
+  & .year-cell:not(.active) {
+    background: rgba(15, 23, 42, 0.04);
+  }
+
   & .control-select,
   & .quick-filter-input {
     background: #ffffff;
@@ -1971,6 +2162,19 @@ header {
   & .source-tmdb {
     color: #047857;
   }
+
+  & .reset-filter-btn {
+    color: #dc2626;
+  }
+
+  & .relation-chip {
+    background: rgba(15, 23, 42, 0.04);
+    color: var(--text-main);
+  }
+
+  & .relation-type {
+    color: #5b21b6;
+  }
 }
 
 .modal-summary-content {
@@ -2010,6 +2214,67 @@ header {
   font-size: 0.86rem;
   line-height: 1.65;
   white-space: pre-wrap;
+}
+
+.modal-relations {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--card-border);
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.modal-relations-title {
+  margin-bottom: 0.7rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.modal-relations-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.relation-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: 100%;
+  padding: 0.38rem 0.78rem;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-main);
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease;
+
+  &:hover {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+}
+
+.relation-type {
+  flex-shrink: 0;
+  padding: 0.1rem 0.4rem;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: #e9d5ff;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.relation-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
 }
 
 /* ==========================================================================

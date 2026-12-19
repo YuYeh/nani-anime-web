@@ -5,8 +5,6 @@
     clearApiQueue,
     discoverAnimeSubjects,
     fetchSeasonCompleteFromBangumi,
-    fetchSubjectDetailsLive,
-    prioritizeSubjectDetails,
     queueFetchSubjectDetails,
   } = window.NaniAnime.api;
   const {
@@ -16,6 +14,7 @@
     showToast,
     toggleWatchWithToast,
   } = window.NaniAnime.modal;
+  const spotlight = window.NaniAnime.spotlight;
   const {
     addSearchHistory,
     exportWatchlist,
@@ -40,8 +39,8 @@
     PLACEHOLDER_IMAGE,
     SEASON_LIST,
     SEASON_NAMES,
-    buildStreamingLinks,
     cleanupCorruptCache,
+    createStreamingBadgesFragment,
     enrichAnimeItem,
     getCachedSubject,
     getChineseTitle,
@@ -57,13 +56,35 @@
   const PREF_HIDE_WATCHED_KEY = 'nani_hide_watched';
   const PREF_COMPLETE_CATALOG_KEY = 'nani_complete_catalog';
   const PREF_MOBILE_COLS_KEY = 'nani_mobile_cols';
-  const PREF_REGION_KEY = 'nani_region';
+  const PREF_REGION_KEY = 'nani_regions_v2';
+  const PREF_MULTI_SELECT_KEY = 'nani_multi_select';
+  const ALL_REGIONS = ['jp', 'cn', 'west'];
 
   const REGION_LABELS = {
     jp: '日漫',
     cn: '國漫',
     west: '歐美',
     all: '全部地區',
+  };
+
+  const loadSavedRegions = () => {
+    try {
+      const raw = localStorage.getItem(PREF_REGION_KEY);
+      if (raw !== null) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) {
+          const valid = arr.filter((r) => ALL_REGIONS.includes(r));
+          return new Set(valid.length === ALL_REGIONS.length ? [] : valid);
+        }
+      }
+      // 相容舊版單選設定
+      const legacy = localStorage.getItem('nani_region');
+      if (legacy === 'all') return new Set();
+      if (ALL_REGIONS.includes(legacy)) return new Set([legacy]);
+    } catch {
+      // ignore
+    }
+    return new Set(['jp']); // 預設日漫
   };
 
   const readBoolPref = (key, fallback) => {
@@ -107,7 +128,12 @@
     paneSearch: document.getElementById('paneSearch'),
     paneWatchlist: document.getElementById('paneWatchlist'),
     browseControls: document.getElementById('browseControls'),
-    yearSelect: document.getElementById('yearSelect'),
+    yearPicker: document.getElementById('yearPicker'),
+    yearPickerBtn: document.getElementById('yearPickerBtn'),
+    yearPickerLabel: document.getElementById('yearPickerLabel'),
+    yearPickerPopover: document.getElementById('yearPickerPopover'),
+    decadeTabs: document.getElementById('decadeTabs'),
+    yearGrid: document.getElementById('yearGrid'),
     yearOrderToggleBtn: document.getElementById('yearOrderToggleBtn'),
     monthTabs: document.getElementById('monthTabs'),
     prevSeasonBtn: document.getElementById('prevSeasonBtn'),
@@ -122,6 +148,8 @@
     mobileColsToggleBtn: document.getElementById('mobileColsToggleBtn'),
     completeCatalogToggle: document.getElementById('completeCatalogToggle'),
     hideWatchedToggle: document.getElementById('hideWatchedToggle'),
+    multiSelectToggle: document.getElementById('multiSelectToggle'),
+    resetBrowseFiltersBtn: document.getElementById('resetBrowseFiltersBtn'),
     browseRandomBtn: document.getElementById('browseRandomBtn'),
     weekdayTabs: document.getElementById('weekdayTabs'),
     discoverTagPills: document.getElementById('discoverTagPills'),
@@ -131,6 +159,7 @@
     discoverMediaType: document.getElementById('discoverMediaType'),
     discoverSort: document.getElementById('discoverSort'),
     discoverHideWatchedToggle: document.getElementById('discoverHideWatchedToggle'),
+    discoverMultiSelectToggle: document.getElementById('discoverMultiSelectToggle'),
     discoverRandomBtn: document.getElementById('discoverRandomBtn'),
     searchInput: document.getElementById('searchInput'),
     searchClearBtn: document.getElementById('searchClearBtn'),
@@ -146,17 +175,6 @@
     importWatchlistFile: document.getElementById('importWatchlistFile'),
     animeGrid: document.getElementById('animeGrid'),
     statusMessage: document.getElementById('statusMessage'),
-    randomSpotlight: document.getElementById('randomSpotlight'),
-    spotlightRerollBtn: document.getElementById('spotlightRerollBtn'),
-    spotlightCloseBtn: document.getElementById('spotlightCloseBtn'),
-    spotlightImg: document.getElementById('spotlightImg'),
-    spotlightTitle: document.getElementById('spotlightTitle'),
-    spotlightMeta: document.getElementById('spotlightMeta'),
-    spotlightSummary: document.getElementById('spotlightSummary'),
-    spotlightLinks: document.getElementById('spotlightLinks'),
-    spotlightPlanBtn: document.getElementById('spotlightPlanBtn'),
-    spotlightWatchedBtn: document.getElementById('spotlightWatchedBtn'),
-    spotlightDetailBtn: document.getElementById('spotlightDetailBtn'),
     loadMoreWrap: document.getElementById('loadMoreWrap'),
     loadMoreBtn: document.getElementById('loadMoreBtn'),
     bottomSeasonNav: document.getElementById('bottomSeasonNav'),
@@ -175,12 +193,13 @@
   let currentYear = resolvedTodaySeason.year;
   let currentMonth = resolvedTodaySeason.month;
   let yearOrder = localStorage.getItem(PREF_YEAR_ORDER_KEY) === 'asc' ? 'asc' : 'desc';
+  let availableYearsList = [];
+  let activeDecadeKey = '';
 
-  // Browse filter, region, weekly schedule & complete catalog state
-  const savedRegion = localStorage.getItem(PREF_REGION_KEY);
-  let browseRegion = ['jp', 'cn', 'west', 'all'].includes(savedRegion) ? savedRegion : 'jp';
-  let browseMediaType = 'all';
-  let browsePlatform = 'all';
+  // Browse filter, region (multi-select, empty = 全部地區), weekly schedule & complete catalog state
+  const browseRegions = loadSavedRegions();
+  const browseMediaTypes = new Set(); // 空 Set = 全部類型（支援複選）
+  const browsePlatforms = new Set(); // 空 Set = 全部平台（支援複選）
   let browseQuickQuery = '';
   let browseSort = 'date';
   let browseViewMode = 'grid'; // 'grid' | 'weekly'
@@ -188,13 +207,25 @@
   let mobileSingleCol = localStorage.getItem(PREF_MOBILE_COLS_KEY) === '1';
   let completeCatalogEnabled = readBoolPref(PREF_COMPLETE_CATALOG_KEY, true);
   let hideWatched = readBoolPref(PREF_HIDE_WATCHED_KEY, false);
+  let multiSelectEnabled = readBoolPref(PREF_MULTI_SELECT_KEY, false);
 
-  // Per-season+region merged complete catalog cache: "YYYY-Q-region" -> { entries, offset, total, hasMore }
+  // Per-season+region merged complete catalog LRU cache (max 15 seasons)
+  const MAX_SEASON_CACHE = 15;
   const completeSeasonCache = new Map();
   let seasonFetchController = null;
 
+  const setSeasonCacheEntry = (key, value) => {
+    if (completeSeasonCache.has(key)) {
+      completeSeasonCache.delete(key);
+    } else if (completeSeasonCache.size >= MAX_SEASON_CACHE) {
+      const oldestKey = completeSeasonCache.keys().next().value;
+      completeSeasonCache.delete(oldestKey);
+    }
+    completeSeasonCache.set(key, value);
+  };
+
   // Discover state
-  let discoverTag = '';
+  const discoverTags = new Set(); // 空 Set = 不限題材（支援複選）
   let discoverRegion = 'jp';
   let discoverYearRange = '';
   let discoverMinRating = 7.5;
@@ -207,20 +238,17 @@
   let lastSearchState = null; // { keyword, results, isLocalFallback }
   let watchlistFilter = 'all';
 
-  // Scroll restoration, gallery list & inline spotlight state
+  // Scroll restoration & gallery list
   const scrollPositions = { browse: 0, discover: 0, search: 0, watchlist: 0 };
   let currentRenderedEntries = [];
   let currentRenderedOpeners = []; // Array<() => void> for modal gallery navigation
-  let lastSpotlightIndex = -1;
-  let activeSpotlightItem = null; // { index, bgmId, title, originalTitle, dateStr, item }
-  let spotlightController = null;
   let controlsOutOfView = false;
   let onStateChangeCallback = null;
 
-  // 視窗驅動懶佇列
+  // 視窗驅動懶佇列與統一事件委派表
   let cardObserver = null;
   let cardPendingMap = new WeakMap();
-  let cardTaskMap = new WeakMap();
+  let cardActionMap = new WeakMap();
   const cardRegistry = new Map(); // bgmId -> Set<cardEl>
 
   const disconnectCardObserver = () => {
@@ -229,7 +257,7 @@
       cardObserver = null;
     }
     cardPendingMap = new WeakMap();
-    cardTaskMap = new WeakMap();
+    cardActionMap = new WeakMap();
     cardRegistry.clear();
   };
 
@@ -242,19 +270,10 @@
         entries.forEach((entry) => {
           if (!entry.isIntersecting) return;
           const card = entry.target;
-          const existingTask = cardTaskMap.get(card);
-          if (existingTask) {
-            prioritizeSubjectDetails(existingTask);
-            cardObserver?.unobserve(card);
-            return;
-          }
           const enqueue = cardPendingMap.get(card);
           if (typeof enqueue === 'function') {
             cardPendingMap.delete(card);
-            const task = enqueue(true);
-            if (task) {
-              cardTaskMap.set(card, task);
-            }
+            enqueue(true);
           }
           cardObserver?.unobserve(card);
         });
@@ -300,8 +319,6 @@
 
   const getCurrentMode = () => currentMode;
 
-  const getBrowseSelection = () => ({ year: currentYear, month: currentMonth });
-
   const syncWatchlistCounters = () => {
     const counts = getWatchlistCounts();
     if (dom.watchlistCount) dom.watchlistCount.textContent = String(counts.all);
@@ -310,11 +327,30 @@
     if (dom.wlCountWatched) dom.wlCountWatched.textContent = String(counts.watched);
   };
 
+  const syncResetBrowseFiltersBtn = () => {
+    if (!dom.resetBrowseFiltersBtn) return;
+    const hasActiveFilter =
+      browseMediaTypes.size > 0 ||
+      browsePlatforms.size > 0 ||
+      browseQuickQuery.trim() !== '' ||
+      hideWatched;
+    dom.resetBrowseFiltersBtn.hidden = !hasActiveFilter;
+  };
+
   const syncHideWatchedButtons = () => {
     [dom.hideWatchedToggle, dom.discoverHideWatchedToggle].forEach((btn) => {
       if (!btn) return;
       btn.classList.toggle('active', hideWatched);
       btn.setAttribute('aria-pressed', String(hideWatched));
+    });
+    syncResetBrowseFiltersBtn();
+  };
+
+  const syncMultiSelectToggles = () => {
+    [dom.multiSelectToggle, dom.discoverMultiSelectToggle].forEach((input) => {
+      if (!input) return;
+      input.checked = multiSelectEnabled;
+      input.closest('.toggle-chip')?.classList.toggle('active', multiSelectEnabled);
     });
   };
 
@@ -355,9 +391,22 @@
     }
   };
 
+  let floatingTopVisible = false;
+  let scrollRafPending = false;
+
   const updateFloatingTopButton = () => {
+    scrollRafPending = false;
     if (!dom.floatingTopBtn) return;
-    dom.floatingTopBtn.hidden = window.scrollY < 420;
+    const shouldShow = window.scrollY >= 420;
+    if (shouldShow === floatingTopVisible) return;
+    floatingTopVisible = shouldShow;
+    dom.floatingTopBtn.hidden = !shouldShow;
+  };
+
+  const onWindowScroll = () => {
+    if (scrollRafPending) return;
+    scrollRafPending = true;
+    requestAnimationFrame(updateFloatingTopButton);
   };
 
   const initScrollObservers = () => {
@@ -372,7 +421,7 @@
       ctrlObserver.observe(dom.browseControls);
     }
 
-    window.addEventListener('scroll', updateFloatingTopButton, { passive: true });
+    window.addEventListener('scroll', onWindowScroll, { passive: true });
     updateFloatingTopButton();
   };
 
@@ -468,40 +517,100 @@
     });
   };
 
-  const buildDecadeGroupedYearOptions = (years) => {
-    const sorted = [...years].sort((a, b) => (yearOrder === 'asc' ? a - b : b - a));
-    const fragment = document.createDocumentFragment();
-    const groups = new Map();
+  const getDecadeKey = (year) => {
+    const decade = Math.floor(Number(year) / 10) * 10;
+    return decade >= 1970 ? `${decade}s` : '更早';
+  };
 
+  const syncYearPickerLabel = () => {
+    if (dom.yearPickerLabel) {
+      dom.yearPickerLabel.textContent = `${currentYear} 年`;
+    }
+  };
+
+  const isYearPickerOpen = () => Boolean(dom.yearPickerPopover && !dom.yearPickerPopover.hidden);
+
+  const closeYearPicker = () => {
+    if (!dom.yearPickerPopover || dom.yearPickerPopover.hidden) return;
+    dom.yearPickerPopover.hidden = true;
+    dom.yearPickerBtn?.setAttribute('aria-expanded', 'false');
+  };
+
+  const getGroupedYearsByDecade = () => {
+    const sorted = [...availableYearsList].sort((a, b) => (yearOrder === 'asc' ? a - b : b - a));
+    const map = new Map();
     for (const y of sorted) {
-      const decade = Math.floor(y / 10) * 10;
-      const label = decade >= 1970 ? `${decade}s` : '1960s 及更早';
-      if (!groups.has(label)) groups.set(label, []);
-      groups.get(label).push(y);
+      const key = getDecadeKey(y);
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(y);
+    }
+    return map;
+  };
+
+  const renderYearPickerContent = () => {
+    if (!dom.decadeTabs || !dom.yearGrid) return;
+    const groups = getGroupedYearsByDecade();
+    const keys = [...groups.keys()];
+    if (keys.length === 0) return;
+
+    if (!activeDecadeKey || !groups.has(activeDecadeKey)) {
+      activeDecadeKey = groups.has(getDecadeKey(currentYear)) ? getDecadeKey(currentYear) : keys[0];
     }
 
-    for (const [label, list] of groups.entries()) {
-      const optgroup = document.createElement('optgroup');
-      optgroup.label = label;
-      for (const y of list) {
-        const opt = document.createElement('option');
-        opt.value = String(y);
-        opt.textContent = `${y} 年`;
-        if (y === currentYear) opt.selected = true;
-        optgroup.appendChild(opt);
-      }
-      fragment.appendChild(optgroup);
-    }
+    const tabFrag = document.createDocumentFragment();
+    keys.forEach((key) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `decade-btn${key === activeDecadeKey ? ' active' : ''}`;
+      btn.dataset.decade = key;
+      btn.textContent = key;
+      tabFrag.appendChild(btn);
+    });
+    dom.decadeTabs.replaceChildren(tabFrag);
 
-    dom.yearSelect.replaceChildren(fragment);
-    dom.yearSelect.value = String(currentYear);
+    const gridFrag = document.createDocumentFragment();
+    const years = groups.get(activeDecadeKey) ?? [];
+    years.forEach((y) => {
+      const counts = getYearQuarterCounts(y);
+      const totalInYear = counts[1] + counts[4] + counts[7] + counts[10];
+
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = `year-cell${y === currentYear ? ' active' : ''}`;
+      cell.dataset.year = String(y);
+
+      const numSpan = document.createElement('span');
+      numSpan.className = 'year-cell-num';
+      numSpan.textContent = String(y);
+
+      const countSpan = document.createElement('span');
+      countSpan.className = 'year-cell-count';
+      countSpan.textContent = totalInYear > 0 ? `${totalInYear} 部` : '--';
+
+      cell.append(numSpan, countSpan);
+      gridFrag.appendChild(cell);
+    });
+    dom.yearGrid.replaceChildren(gridFrag);
+  };
+
+  const openYearPicker = () => {
+    if (!dom.yearPickerPopover) return;
+    activeDecadeKey = getDecadeKey(currentYear);
+    renderYearPickerContent();
+    dom.yearPickerPopover.hidden = false;
+    dom.yearPickerBtn?.setAttribute('aria-expanded', 'true');
+  };
+
+  const toggleYearPicker = () => {
+    if (isYearPickerOpen()) closeYearPicker();
+    else openYearPicker();
   };
 
   const initYearSelect = () => {
     const maxYear = new Date().getFullYear() + 1;
-    const years = [];
-    for (let y = maxYear; y >= 1970; y--) years.push(y);
-    buildDecadeGroupedYearOptions(years);
+    availableYearsList = [];
+    for (let y = maxYear; y >= 1970; y--) availableYearsList.push(y);
+    syncYearPickerLabel();
     syncYearOrderButton();
   };
 
@@ -510,17 +619,19 @@
     const uniqueYears = [...new Set(seasons.map((s) => s.year))];
     if (uniqueYears.length === 0) return;
 
+    availableYearsList = uniqueYears;
     if (!uniqueYears.includes(currentYear)) {
       currentYear = Math.max(...uniqueYears);
     }
-    buildDecadeGroupedYearOptions(uniqueYears);
+    syncYearPickerLabel();
+    if (isYearPickerOpen()) renderYearPickerContent();
   };
 
   const toggleYearOrder = () => {
     yearOrder = yearOrder === 'desc' ? 'asc' : 'desc';
     writePref(PREF_YEAR_ORDER_KEY, yearOrder);
     syncYearOrderButton();
-    rebuildYearSelect();
+    if (isYearPickerOpen()) renderYearPickerContent();
     showToast(yearOrder === 'asc' ? '年份已切換為順序（舊 → 新）' : '年份已切換為倒序（新 → 舊）');
   };
 
@@ -569,9 +680,24 @@
     });
   };
 
+  const getActiveRegionKeys = () => {
+    if (browseRegions.size === 0 || browseRegions.size >= ALL_REGIONS.length) {
+      return ['all'];
+    }
+    return ALL_REGIONS.filter((r) => browseRegions.has(r));
+  };
+
+  const getActiveRegionLabel = () => {
+    const keys = getActiveRegionKeys();
+    if (keys.length === 1 && keys[0] === 'all') return REGION_LABELS.all;
+    return keys.map((k) => REGION_LABELS[k]).join(' + ');
+  };
+
   const syncRegionPills = () => {
     dom.regionPills?.querySelectorAll('.filter-pill').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.region === browseRegion);
+      const val = btn.dataset.region;
+      const isActive = val === 'all' ? browseRegions.size === 0 : browseRegions.has(val);
+      btn.classList.toggle('active', isActive);
     });
   };
 
@@ -587,6 +713,7 @@
     syncRegionPills();
     syncWatchlistCounters();
     syncHideWatchedButtons();
+    syncMultiSelectToggles();
     syncCompleteCatalogButton();
     syncBrowseViewButton();
     syncMobileColsButton();
@@ -639,6 +766,7 @@
 
   const handleYearChange = (newYear) => {
     currentYear = Number(newYear);
+    syncYearPickerLabel();
     updateMonthStatuses();
 
     const activeBtn = dom.monthTabs.querySelector('.month-btn.active');
@@ -661,7 +789,7 @@
 
     currentYear = target.year;
     currentMonth = target.month;
-    dom.yearSelect.value = String(currentYear);
+    syncYearPickerLabel();
     updateMonthStatuses();
     syncMonthButtonsActive();
     renderBrowseResults();
@@ -677,7 +805,7 @@
 
     currentYear = resolvedTodaySeason.year;
     currentMonth = resolvedTodaySeason.month;
-    dom.yearSelect.value = String(currentYear);
+    syncYearPickerLabel();
     updateMonthStatuses();
     syncMonthButtonsActive();
     renderBrowseResults();
@@ -816,9 +944,7 @@
       cards.forEach((card) => syncCardWatchVisual(card, bgmId));
     }
 
-    if (activeSpotlightItem && String(activeSpotlightItem.bgmId) === String(bgmId)) {
-      syncSpotlightWatchButtons(bgmId);
-    }
+    spotlight.syncIfMatches(bgmId);
 
     // 若開啟了「隱藏已看過」且標記為已看過，或正在「我的追番」頁籤，即時重繪清單
     if (currentMode === 'watchlist') {
@@ -837,6 +963,13 @@
       imgWrapper.classList.remove('skeleton');
     };
 
+    img.src = targetSrc;
+    // 若已命中瀏覽器記憶體快取直接標記完成，免掛多餘監聽器
+    if (img.complete && img.naturalWidth > 0) {
+      markLoaded();
+      return;
+    }
+
     img.addEventListener('load', markLoaded, { once: true });
     img.addEventListener(
       'error',
@@ -849,11 +982,6 @@
       },
       { once: true }
     );
-
-    img.src = targetSrc;
-    if (img.complete && img.naturalWidth > 0) {
-      markLoaded();
-    }
   };
 
   const formatCardMeta = (dateStr, data, item) => {
@@ -876,22 +1004,6 @@
       parts.push(`${epsNum} 話`);
     }
     return parts.join(' · ');
-  };
-
-  const buildStreamingBadgeFragment = (sites) => {
-    const links = buildStreamingLinks(sites, getSiteMeta());
-    if (links.length === 0) return null;
-    const frag = document.createDocumentFragment();
-    links.forEach(({ label, url }) => {
-      const a = document.createElement('a');
-      a.href = url;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      a.className = 'link-badge';
-      a.textContent = label;
-      frag.appendChild(a);
-    });
-    return frag;
   };
 
   const createAnimeCard = (item, initialDetails = null, galleryIndex = -1, { deferNetwork = false } = {}) => {
@@ -928,26 +1040,6 @@
       watchedBtn.textContent = '✓';
       watchedBtn.setAttribute('aria-label', `標記已看過「${title}」`);
 
-      const onQuickStatus = (targetStatus, e) => {
-        e.stopPropagation();
-        const currentTitle = titleEl.textContent || title;
-        const next = toggleWatchWithToast(
-          {
-            bgmId,
-            title: currentTitle,
-            originalTitle,
-            begin: dateStr !== '不詳' ? dateStr : '',
-            type: item.type || '',
-            sites: item.sites,
-          },
-          targetStatus
-        );
-        handleGlobalWatchChange(bgmId, next);
-      };
-
-      planBtn.addEventListener('click', (e) => onQuickStatus('plan', e));
-      watchedBtn.addEventListener('click', (e) => onQuickStatus('watched', e));
-
       actionsWrap.append(planBtn, watchedBtn);
       imgWrapper.appendChild(actionsWrap);
 
@@ -962,6 +1054,12 @@
     const img = document.createElement('img');
     img.alt = title;
     img.decoding = 'async';
+    if (galleryIndex >= 0 && galleryIndex < 8) {
+      img.loading = 'eager';
+      img.fetchPriority = 'high';
+    } else {
+      img.loading = 'lazy';
+    }
     imgWrapper.append(ratingBadge, img);
 
     // Info container
@@ -984,7 +1082,7 @@
 
     infoEl.append(titleEl, metaEl, summaryEl);
 
-    const badgeFrag = buildStreamingBadgeFragment(item.sites);
+    const badgeFrag = createStreamingBadgesFragment(item.sites, getSiteMeta());
     if (badgeFrag) {
       const linksContainer = document.createElement('div');
       linksContainer.className = 'anime-links';
@@ -1024,6 +1122,7 @@
         triggerElement: card,
         gallery,
         onWatchChange: handleGlobalWatchChange,
+        onTagClick: jumpToDiscoverWithTag,
         isGalleryStep,
       });
     };
@@ -1032,17 +1131,25 @@
       currentRenderedOpeners[galleryIndex] = openCardModal;
     }
 
-    card.addEventListener('click', (e) => {
-      if (e.target.closest('.link-badge') || e.target.closest('.card-action-btn')) return;
-      openCardModal(false);
-    });
-
-    card.addEventListener('keydown', (e) => {
-      if (e.target !== card) return;
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        openCardModal(false);
-      }
+    // 註冊至統一事件委派表（避免每張卡綁 4 個獨立監聽器）
+    cardActionMap.set(card, {
+      openModal: () => openCardModal(false),
+      onQuickStatus: (targetStatus) => {
+        if (!bgmId) return;
+        const currentTitle = titleEl.textContent || title;
+        const next = toggleWatchWithToast(
+          {
+            bgmId,
+            title: currentTitle,
+            originalTitle,
+            begin: dateStr !== '不詳' ? dateStr : '',
+            type: item.type || '',
+            sites: item.sites,
+          },
+          targetStatus
+        );
+        handleGlobalWatchChange(bgmId, next);
+      },
     });
 
     const applyDetails = (data) => {
@@ -1088,13 +1195,8 @@
 
     if (initialDetails) {
       applyDetails(initialDetails);
-      if (initialDetails.needsTranslation) {
-        // 若完整片單批次請求正在進行中，暫緩發送重複的單筆詳情 API 請求
-    if (deferNetwork) {
-      return card;
-    }
-
-    observeLazyCard(card, (highPriority) =>
+      if (initialDetails.needsTranslation && !deferNetwork) {
+        observeLazyCard(card, (highPriority) =>
           queueFetchSubjectDetails(
             bgmId,
             (data) => {
@@ -1102,7 +1204,6 @@
                 latestDetails = data;
                 summaryEl.textContent = data.summary || '目前暫無簡介資訊。';
               }
-              cardTaskMap.delete(card);
             },
             {
               existingData: initialDetails,
@@ -1132,7 +1233,6 @@
         bgmId,
         (data) => {
           applyDetails(data);
-          cardTaskMap.delete(card);
         },
         { highPriority, zhTitle: title, originalTitle }
       )
@@ -1160,52 +1260,58 @@
   // Browse Mode: Complete Catalog Merge, Filtering, Sorting & Random Pick
   // ============================================================================
 
-  const getSeasonCacheKey = (year, month, region = browseRegion) => `${year}-${month}-${region}`;
+  const getSeasonCacheKey = (year, month, regionKey) => `${year}-${month}-${regionKey}`;
 
   const getMergedSeasonEntries = (year, month) => {
-    const key = getSeasonCacheKey(year, month, browseRegion);
-    const isNonJpRegion = browseRegion === 'cn' || browseRegion === 'west';
-    const completeData =
-      completeCatalogEnabled || isNonJpRegion ? completeSeasonCache.get(key) : null;
+    const activeKeys = getActiveRegionKeys();
+    const includesJp = activeKeys.includes('all') || activeKeys.includes('jp');
+    const includesNonJp = activeKeys.some((k) => k === 'cn' || k === 'west');
 
     const mergedMap = new Map();
     const noIdEntries = [];
 
-    if (completeData && Array.isArray(completeData.entries)) {
-      completeData.entries.forEach((entry, idx) => {
-        const id = getItemBgmId(entry.item);
-        const enriched = { ...entry, _heatOrder: idx };
-        if (id) mergedMap.set(id, enriched);
-        else noIdEntries.push(enriched);
+    if (completeCatalogEnabled || includesNonJp) {
+      activeKeys.forEach((regionKey, rIdx) => {
+        const completeData = completeSeasonCache.get(getSeasonCacheKey(year, month, regionKey));
+        if (!completeData || !Array.isArray(completeData.entries)) return;
+        completeData.entries.forEach((entry, idx) => {
+          const id = getItemBgmId(entry.item);
+          const heatOrder = idx * 4 + rIdx;
+          if (id) {
+            if (!mergedMap.has(id)) {
+              mergedMap.set(id, { ...entry, _heatOrder: heatOrder });
+            }
+          } else {
+            noIdEntries.push({ ...entry, _heatOrder: heatOrder });
+          }
+        });
       });
     }
 
-    // 國漫 / 歐美專區直接採用 Bangumi 官方地區標籤結果，不混入日本 bangumi-data
-    if (isNonJpRegion) {
-      return [...mergedMap.values(), ...noIdEntries];
+    // 僅在選中「日漫」或「全部地區」時合併 bangumi-data（確保純國漫／歐美專區不混入日漫）
+    if (includesJp) {
+      const dbItems = getSeasonItems(year, month);
+      dbItems.forEach((item, idx) => {
+        const id = getItemBgmId(item);
+        if (id && mergedMap.has(id)) {
+          const existing = mergedMap.get(id);
+          mergedMap.set(id, {
+            item: { ...existing.item, ...item, sites: item.sites || existing.item.sites },
+            previewDetails: existing.previewDetails,
+            _heatOrder: existing._heatOrder,
+          });
+        } else {
+          const cached = id ? getCachedSubject(id) : null;
+          const entry = {
+            item,
+            previewDetails: cached && !cached.needsTranslation ? cached : null,
+            _heatOrder: 10000 + idx,
+          };
+          if (id) mergedMap.set(id, entry);
+          else noIdEntries.push(entry);
+        }
+      });
     }
-
-    const dbItems = getSeasonItems(year, month);
-    dbItems.forEach((item, idx) => {
-      const id = getItemBgmId(item);
-      if (id && mergedMap.has(id)) {
-        const existing = mergedMap.get(id);
-        mergedMap.set(id, {
-          item: { ...existing.item, ...item, sites: item.sites || existing.item.sites },
-          previewDetails: existing.previewDetails,
-          _heatOrder: existing._heatOrder,
-        });
-      } else {
-        const cached = id ? getCachedSubject(id) : null;
-        const entry = {
-          item,
-          previewDetails: cached && !cached.needsTranslation ? cached : null,
-          _heatOrder: 10000 + idx,
-        };
-        if (id) mergedMap.set(id, entry);
-        else noIdEntries.push(entry);
-      }
-    });
 
     return [...mergedMap.values(), ...noIdEntries];
   };
@@ -1341,13 +1447,13 @@
   };
 
   const renderBrowseGridFromMemory = ({ isLoadingComplete = false } = {}) => {
-    const key = getSeasonCacheKey(currentYear, currentMonth, browseRegion);
+    const activeKeys = getActiveRegionKeys();
     const seasonName = SEASON_NAMES[currentMonth] ?? '';
-    const regionLabel = REGION_LABELS[browseRegion] ?? '日漫';
+    const regionLabel = getActiveRegionLabel();
     const rawMerged = getMergedSeasonEntries(currentYear, currentMonth);
     const filtered = filterEntryList(rawMerged, {
-      mediaType: browseMediaType,
-      platform: browsePlatform,
+      mediaTypes: browseMediaTypes,
+      platforms: browsePlatforms,
       query: browseQuickQuery,
       hideWatched,
     });
@@ -1381,12 +1487,26 @@
       renderEntryGrid(sorted, { deferNetwork: isLoadingComplete });
     }
 
-    const isNonJpRegion = browseRegion === 'cn' || browseRegion === 'west';
-    const completeData =
-      completeCatalogEnabled || isNonJpRegion ? completeSeasonCache.get(key) : null;
+    const includesNonJp = activeKeys.some((k) => k === 'cn' || k === 'west');
+    let remainingTotal = 0;
+    let anyHasMore = false;
+    let totalApiCount = 0;
+
+    if (completeCatalogEnabled || includesNonJp) {
+      activeKeys.forEach((rk) => {
+        const cached = completeSeasonCache.get(getSeasonCacheKey(currentYear, currentMonth, rk));
+        if (!cached) return;
+        totalApiCount += cached.total || 0;
+        if (cached.hasMore) {
+          anyHasMore = true;
+          remainingTotal += Math.max(0, cached.total - cached.offset);
+        }
+      });
+    }
+
     const totalHint =
-      completeData && completeData.total > rawMerged.length
-        ? `（Bangumi 該季${regionLabel}共 ${completeData.total} 部，已載入 ${rawMerged.length} 部）`
+      activeKeys.length === 1 && totalApiCount > rawMerged.length
+        ? `（Bangumi 該季${regionLabel}共 ${totalApiCount} 部，已載入 ${rawMerged.length} 部）`
         : '';
     const filterNote =
       sorted.length !== rawMerged.length ? `，篩選後顯示 ${sorted.length} 部` : '';
@@ -1396,11 +1516,11 @@
       `${currentYear} 年 ${seasonName}季（${regionLabel}）：已收錄 ${rawMerged.length} 部${filterNote}${totalHint}${loadingNote}`
     );
 
-    const canLoadMore = Boolean((completeCatalogEnabled || isNonJpRegion) && completeData?.hasMore);
+    const canLoadMore = Boolean((completeCatalogEnabled || includesNonJp) && anyHasMore);
     dom.loadMoreWrap.hidden = !canLoadMore;
     if (canLoadMore) {
       dom.loadMoreBtn.disabled = false;
-      dom.loadMoreBtn.textContent = `載入更多該季${regionLabel}條目（尚有 ${Math.max(0, completeData.total - completeData.offset)} 部）`;
+      dom.loadMoreBtn.textContent = `載入更多該季${regionLabel}條目（尚有約 ${remainingTotal} 部）`;
     }
 
     updateSeasonStepButtons(true);
@@ -1409,11 +1529,15 @@
   const loadCompleteSeasonData = async ({ append = false } = {}) => {
     const targetYear = currentYear;
     const targetMonth = currentMonth;
-    const targetRegion = browseRegion;
-    const key = getSeasonCacheKey(targetYear, targetMonth, targetRegion);
-    const existing = completeSeasonCache.get(key);
+    const targetKeys = getActiveRegionKeys();
+    const targetSig = targetKeys.join(',');
 
-    if (!append && existing) {
+    const keysToFetch = targetKeys.filter((rk) => {
+      const existing = completeSeasonCache.get(getSeasonCacheKey(targetYear, targetMonth, rk));
+      return append ? Boolean(existing?.hasMore) : !existing;
+    });
+
+    if (keysToFetch.length === 0) {
       renderBrowseGridFromMemory();
       return;
     }
@@ -1424,42 +1548,56 @@
     const controller = new AbortController();
     seasonFetchController = controller;
 
-    const offset = append && existing ? existing.offset : 0;
     if (append && dom.loadMoreBtn) {
       dom.loadMoreBtn.disabled = true;
       dom.loadMoreBtn.textContent = '正在載入更多...';
     }
 
     try {
-      const res = await fetchSeasonCompleteFromBangumi(targetYear, targetMonth, {
-        offset,
-        limit: 50,
-        sort: 'heat',
-        region: targetRegion,
-        signal: controller.signal,
-      });
+      const results = await Promise.all(
+        keysToFetch.map(async (rk) => {
+          const cacheKey = getSeasonCacheKey(targetYear, targetMonth, rk);
+          const existing = completeSeasonCache.get(cacheKey);
+          const offset = append && existing ? existing.offset : 0;
+          const res = await fetchSeasonCompleteFromBangumi(targetYear, targetMonth, {
+            offset,
+            limit: 50,
+            sort: 'heat',
+            region: rk,
+            signal: controller.signal,
+          });
+          return { cacheKey, existing, offset, res };
+        })
+      );
+
       if (controller.signal.aborted || currentMode !== 'browse') return;
-      if (currentYear !== targetYear || currentMonth !== targetMonth || browseRegion !== targetRegion) {
+      if (
+        currentYear !== targetYear ||
+        currentMonth !== targetMonth ||
+        getActiveRegionKeys().join(',') !== targetSig
+      ) {
         return;
       }
 
-      const prevEntries = append && existing ? existing.entries : [];
-      completeSeasonCache.set(key, {
-        entries: [...prevEntries, ...res.entries],
-        offset: offset + res.entries.length,
-        total: res.total,
-        hasMore: res.hasMore,
+      results.forEach(({ cacheKey, existing, offset, res }) => {
+        const prevEntries = append && existing ? existing.entries : [];
+        setSeasonCacheEntry(cacheKey, {
+          entries: [...prevEntries, ...res.entries],
+          offset: offset + res.entries.length,
+          total: res.total,
+          hasMore: res.hasMore,
+        });
       });
 
       renderBrowseGridFromMemory();
     } catch (err) {
       if (controller.signal.aborted) return;
-      console.warn('完整片單補齊失敗（保留 bangumi-data 清單）:', err);
+      console.warn('完整片單補齊失敗（保留既有清單）:', err);
       if (
         currentMode === 'browse' &&
         currentYear === targetYear &&
         currentMonth === targetMonth &&
-        browseRegion === targetRegion
+        getActiveRegionKeys().join(',') === targetSig
       ) {
         renderBrowseGridFromMemory();
       }
@@ -1471,16 +1609,17 @@
   };
 
   const renderBrowseResults = () => {
-    hideRandomSpotlight();
+    spotlight.hide();
     if (seasonFetchController) {
       seasonFetchController.abort();
       seasonFetchController = null;
     }
 
-    const key = getSeasonCacheKey(currentYear, currentMonth, browseRegion);
-    const isNonJpRegion = browseRegion === 'cn' || browseRegion === 'west';
+    const activeKeys = getActiveRegionKeys();
+    const includesNonJp = activeKeys.some((k) => k === 'cn' || k === 'west');
     const needsCompleteFetch =
-      (completeCatalogEnabled || isNonJpRegion) && !completeSeasonCache.has(key);
+      (completeCatalogEnabled || includesNonJp) &&
+      activeKeys.some((rk) => !completeSeasonCache.has(getSeasonCacheKey(currentYear, currentMonth, rk)));
 
     renderBrowseGridFromMemory({ isLoadingComplete: needsCompleteFetch });
 
@@ -1512,7 +1651,10 @@
     } else {
       renderEntryGrid(filtered);
       const regionText = REGION_LABELS[discoverRegion] ?? '日漫';
-      const tagText = discoverTag ? `題材「${toTraditional(discoverTag)}」` : '全題材';
+      const tagText =
+        discoverTags.size > 0
+          ? `題材「${[...discoverTags].map((t) => toTraditional(t)).join(' + ')}」`
+          : '全題材';
       setStatusMessage(
         `✨ 找番探索（${regionText} · ${tagText}）：共找到 ${discoverState.total.toLocaleString()} 部，目前顯示 ${filtered.length} 部`
       );
@@ -1545,7 +1687,7 @@
 
     try {
       const res = await discoverAnimeSubjects({
-        tags: discoverTag ? [discoverTag] : [],
+        tags: [...discoverTags],
         minRating: discoverMinRating,
         yearRange: discoverYearRange,
         sort: discoverSort,
@@ -1652,144 +1794,46 @@
     renderEntryGrid(entries);
   };
 
-  const hideRandomSpotlight = () => {
-    if (spotlightController) {
-      spotlightController.abort();
-      spotlightController = null;
-    }
-    activeSpotlightItem = null;
-    lastSpotlightIndex = -1;
-    if (dom.randomSpotlight) dom.randomSpotlight.hidden = true;
-  };
+  const jumpToDiscoverWithTag = (tag) => {
+    const cleanTag = String(tag || '').trim();
+    if (!cleanTag) return;
 
-  const syncSpotlightWatchButtons = (bgmId) => {
-    if (!dom.spotlightPlanBtn || !dom.spotlightWatchedBtn) return;
-    if (!bgmId) {
-      dom.spotlightPlanBtn.hidden = true;
-      dom.spotlightWatchedBtn.hidden = true;
-      return;
-    }
-    dom.spotlightPlanBtn.hidden = false;
-    dom.spotlightWatchedBtn.hidden = false;
-
-    const status = getWatchStatus(bgmId);
-    const isPlan = status === 'plan';
-    const isWatched = status === 'watched';
-
-    dom.spotlightPlanBtn.classList.toggle('active-plan', isPlan);
-    dom.spotlightPlanBtn.textContent = isPlan ? '★ 已列想看' : '☆ 加入想看';
-
-    dom.spotlightWatchedBtn.classList.toggle('active-watched', isWatched);
-    dom.spotlightWatchedBtn.textContent = isWatched ? '✅ 已看過' : '✓ 標記已看過';
-  };
-
-  const applyDetailsToSpotlight = (data, dateStr, item) => {
-    if (!dom.randomSpotlight || dom.randomSpotlight.hidden) return;
-    if (data?.image) dom.spotlightImg.src = data.image;
-
-    const metaParts = [formatCardMeta(dateStr, data, item)];
-    if (typeof data?.rating === 'number' && data.rating > 0) {
-      metaParts.unshift(`★ ${data.rating.toFixed(1)}`);
-    }
-    dom.spotlightMeta.textContent = metaParts.join(' · ');
-    dom.spotlightSummary.textContent =
-      data?.summary || (data?.needsTranslation ? '正在取得中文簡介...' : '目前暫無簡介資訊。');
-  };
-
-  const pickRandomFromCurrentView = async ({ scrollIntoViewIfHidden = false } = {}) => {
-    if (currentRenderedEntries.length === 0) {
-      showToast('目前清單沒有可抽的動畫喔！');
-      return;
-    }
-
-    if (spotlightController) {
-      spotlightController.abort();
-      spotlightController = null;
-    }
-
-    let randomIdx = Math.floor(Math.random() * currentRenderedEntries.length);
-    if (currentRenderedEntries.length > 1) {
-      for (let i = 0; i < 5 && randomIdx === lastSpotlightIndex; i++) {
-        randomIdx = Math.floor(Math.random() * currentRenderedEntries.length);
+    discoverTags.clear();
+    const pillsWrap = dom.discoverTagPills;
+    if (pillsWrap) {
+      pillsWrap.querySelectorAll('.js-custom-tag-pill').forEach((el) => el.remove());
+      let matchedBtn = [...pillsWrap.querySelectorAll('.filter-pill')].find(
+        (b) => b.dataset.tag === cleanTag || b.textContent.trim() === cleanTag
+      );
+      if (!matchedBtn) {
+        matchedBtn = document.createElement('button');
+        matchedBtn.type = 'button';
+        matchedBtn.className = 'filter-pill js-custom-tag-pill';
+        matchedBtn.dataset.tag = cleanTag;
+        matchedBtn.textContent = `# ${cleanTag}`;
+        pillsWrap.appendChild(matchedBtn);
+        discoverTags.add(cleanTag);
+      } else {
+        const mapped = matchedBtn.dataset.tag ?? cleanTag;
+        if (mapped) discoverTags.add(mapped);
       }
-    }
-    lastSpotlightIndex = randomIdx;
-
-    const { item, previewDetails } = currentRenderedEntries[randomIdx];
-    const title = getChineseTitle(item);
-    const originalTitle = item.title && item.title !== title ? item.title : '';
-    const dateStr = item._dateStr ?? (item.begin ? item.begin.slice(0, 10) : '不詳');
-    const bgmId = getItemBgmId(item);
-
-    activeSpotlightItem = { index: randomIdx, bgmId, title, originalTitle, dateStr, item };
-
-    dom.spotlightTitle.textContent = title;
-    dom.spotlightImg.alt = title;
-    dom.spotlightImg.src = previewDetails?.image || PLACEHOLDER_IMAGE;
-    dom.spotlightMeta.textContent = formatCardMeta(dateStr, previewDetails, item);
-    dom.spotlightSummary.textContent = previewDetails?.summary || '正在載入簡介...';
-
-    const spotBadgeFrag = buildStreamingBadgeFragment(item.sites);
-    if (spotBadgeFrag) {
-      dom.spotlightLinks.replaceChildren(spotBadgeFrag);
-      dom.spotlightLinks.hidden = false;
-    } else {
-      dom.spotlightLinks.replaceChildren();
-      dom.spotlightLinks.hidden = true;
-    }
-
-    syncSpotlightWatchButtons(bgmId);
-    dom.randomSpotlight.hidden = false;
-
-    if (scrollIntoViewIfHidden) {
-      const rect = dom.randomSpotlight.getBoundingClientRect();
-      if (rect.top < 50 || rect.top > window.innerHeight - 100) {
-        dom.randomSpotlight.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }
-
-    if (!bgmId) {
-      dom.spotlightSummary.textContent = '此動畫未關聯 Bangumi ID，暫無詳細簡介。';
-      return;
-    }
-
-    const cached = getCachedSubject(bgmId);
-    if (cached && !cached.needsTranslation) {
-      applyDetailsToSpotlight(cached, dateStr, item);
-      return;
-    }
-
-    if (previewDetails && !previewDetails.needsTranslation) {
-      applyDetailsToSpotlight(previewDetails, dateStr, item);
-      return;
-    }
-
-    const controller = new AbortController();
-    spotlightController = controller;
-    try {
-      const liveData = await fetchSubjectDetailsLive(bgmId, dateStr, {
-        signal: controller.signal,
-        zhTitle: title,
-        originalTitle,
+      pillsWrap.querySelectorAll('.filter-pill').forEach((b) => {
+        b.classList.toggle('active', b === matchedBtn);
       });
-      if (controller.signal.aborted) return;
-      applyDetailsToSpotlight(liveData, dateStr, item);
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      if (!previewDetails?.summary) {
-        dom.spotlightSummary.textContent = '暫無法載入詳細簡介。';
-      }
-    } finally {
-      if (spotlightController === controller) {
-        spotlightController = null;
-      }
+    } else {
+      discoverTags.add(cleanTag);
     }
+
+    discoverState.loaded = false;
+    switchMode('discover', { restoreScroll: false });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    showToast(`✨ 正在探索「${cleanTag}」高分動畫`);
   };
 
   const clearGrid = () => {
     clearApiQueue();
     disconnectCardObserver();
-    hideRandomSpotlight();
+    spotlight.hide();
     currentRenderedEntries = [];
     currentRenderedOpeners = [];
     dom.animeGrid.replaceChildren();
@@ -1800,7 +1844,7 @@
 
   const switchMode = (mode, { silent = false, restoreScroll = true } = {}) => {
     if (currentMode === mode) return false;
-    hideRandomSpotlight();
+    spotlight.hide();
     scrollPositions[currentMode] = window.scrollY;
     currentMode = mode;
 
@@ -1859,46 +1903,200 @@
   // Filter, Discover, Watchlist IO & Load-More Event Bindings
   // ============================================================================
 
-  const bindInternalControlEvents = () => {
-    // 年份順／倒序切換
-    dom.yearOrderToggleBtn?.addEventListener('click', toggleYearOrder);
-
-    // 地區分類 Pills（Browse，預設日漫）
-    dom.regionPills?.addEventListener('click', (e) => {
+  const bindPillGroup = (container, dataKey, getCurrent, onChange) => {
+    container?.addEventListener('click', (e) => {
       const btn = e.target.closest('.filter-pill');
       if (!btn) return;
-      const nextRegion = btn.dataset.region || 'jp';
-      if (nextRegion === browseRegion) return;
-      browseRegion = nextRegion;
-      writePref(PREF_REGION_KEY, browseRegion);
-      syncRegionPills();
+      const nextVal = btn.dataset[dataKey] ?? '';
+      if (String(nextVal) === String(getCurrent())) return;
+      container.querySelectorAll('.filter-pill').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      onChange(nextVal, btn);
+    });
+  };
+
+  const bindMultiPillGroup = (container, dataKey, allVal, selectedSet, onChange) => {
+    const syncActive = () => {
+      container?.querySelectorAll('.filter-pill').forEach((btn) => {
+        const val = btn.dataset[dataKey] ?? '';
+        const isActive = val === allVal ? selectedSet.size === 0 : selectedSet.has(val);
+        btn.classList.toggle('active', isActive);
+      });
+    };
+
+    container?.addEventListener('click', (e) => {
+      const btn = e.target.closest('.filter-pill');
+      if (!btn) return;
+      const val = btn.dataset[dataKey] ?? '';
+
+      if (val === allVal) {
+        if (selectedSet.size === 0) return;
+        selectedSet.clear();
+      } else if (multiSelectEnabled) {
+        if (selectedSet.has(val)) selectedSet.delete(val);
+        else selectedSet.add(val);
+      } else {
+        // 單選模式（預設）：點同一個不重繪，點別的直接切換
+        if (selectedSet.size === 1 && selectedSet.has(val)) return;
+        selectedSet.clear();
+        selectedSet.add(val);
+      }
+
+      syncActive();
+      onChange();
+    });
+
+    return syncActive;
+  };
+
+  let syncMediaTypePills = () => {};
+  let syncPlatformPills = () => {};
+  let syncDiscoverTagPills = () => {};
+
+  const resetBrowseFilters = () => {
+    browseMediaTypes.clear();
+    browsePlatforms.clear();
+    browseQuickQuery = '';
+    hideWatched = false;
+    writePref(PREF_HIDE_WATCHED_KEY, false);
+    if (dom.quickFilterInput) dom.quickFilterInput.value = '';
+
+    syncMediaTypePills();
+    syncPlatformPills();
+    syncHideWatchedButtons();
+    renderBrowseGridFromMemory();
+    showToast('↺ 已重設所有篩選條件');
+  };
+
+  const bindInternalControlEvents = () => {
+    // 連結獨立的頁內精選推薦卡模組
+    spotlight.configure({
+      getEntries: () => currentRenderedEntries,
+      openByIndex: (idx) => {
+        const opener = currentRenderedOpeners[idx];
+        if (typeof opener === 'function') opener(false);
+      },
+      onWatchChange: handleGlobalWatchChange,
+    });
+
+    // 卡片網格統一事件委派（點擊卡片／☆ 想看／✓ 已看過／鍵盤 Enter）
+    dom.animeGrid?.addEventListener('click', (e) => {
+      if (e.target.closest('.link-badge')) return;
+      const card = e.target.closest('.anime-card:not(.skeleton-card)');
+      if (!card) return;
+      const actions = cardActionMap.get(card);
+      if (!actions) return;
+
+      const planBtn = e.target.closest('.js-plan-btn');
+      if (planBtn) {
+        e.stopPropagation();
+        actions.onQuickStatus('plan');
+        return;
+      }
+      const watchedBtn = e.target.closest('.js-watched-btn');
+      if (watchedBtn) {
+        e.stopPropagation();
+        actions.onQuickStatus('watched');
+        return;
+      }
+      actions.openModal();
+    });
+
+    dom.animeGrid?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const card = e.target;
+      if (!card || !card.classList?.contains('anime-card')) return;
+      const actions = cardActionMap.get(card);
+      if (!actions) return;
+      e.preventDefault();
+      actions.openModal();
+    });
+
+    // 年份彈出面板（年代分頁 ＋ 格狀年份選擇 ＋ 順／倒序）
+    dom.yearPickerBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleYearPicker();
+    });
+
+    // 阻止面板內任何點擊（特別是重繪後脫離 DOM 的年代按鈕）冒泡觸發外部關閉
+    dom.yearPickerPopover?.addEventListener('click', (e) => {
+      e.stopPropagation();
+    });
+
+    dom.decadeTabs?.addEventListener('click', (e) => {
+      const btn = e.target.closest('.decade-btn');
+      if (!btn) return;
+      const nextDecade = btn.dataset.decade;
+      if (!nextDecade || nextDecade === activeDecadeKey) return;
+      activeDecadeKey = nextDecade;
+      renderYearPickerContent();
+    });
+
+    dom.yearGrid?.addEventListener('click', (e) => {
+      const cell = e.target.closest('.year-cell');
+      if (!cell) return;
+      const nextYear = Number(cell.dataset.year);
+      closeYearPicker();
+      if (nextYear === currentYear) return;
+      handleYearChange(nextYear);
+    });
+
+    document.addEventListener('click', (e) => {
+      if (isYearPickerOpen() && !dom.yearPicker?.contains(e.target)) {
+        closeYearPicker();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && isYearPickerOpen()) {
+        closeYearPicker();
+        dom.yearPickerBtn?.focus();
+      }
+    });
+
+    dom.yearOrderToggleBtn?.addEventListener('click', toggleYearOrder);
+
+    // 複選 Pill 群組（地區／類型／串流平台）
+    bindMultiPillGroup(dom.regionPills, 'region', 'all', browseRegions, () => {
+      if (browseRegions.size >= ALL_REGIONS.length) {
+        browseRegions.clear();
+        syncRegionPills();
+      }
+      writePref(PREF_REGION_KEY, JSON.stringify([...browseRegions]));
       renderBrowseResults();
     });
 
-    // 類型篩選 Pills（Browse）
-    dom.mediaTypePills?.addEventListener('click', (e) => {
-      const btn = e.target.closest('.filter-pill');
-      if (!btn) return;
-      const nextType = btn.dataset.type || 'all';
-      if (nextType === browseMediaType) return;
-      browseMediaType = nextType;
-      dom.mediaTypePills.querySelectorAll('.filter-pill').forEach((b) => {
-        b.classList.toggle('active', b === btn);
-      });
+    syncMediaTypePills = bindMultiPillGroup(
+      dom.mediaTypePills,
+      'type',
+      'all',
+      browseMediaTypes,
+      () => {
+        syncResetBrowseFiltersBtn();
+        renderBrowseGridFromMemory();
+      }
+    );
+
+    syncPlatformPills = bindMultiPillGroup(
+      dom.platformPills,
+      'platform',
+      'all',
+      browsePlatforms,
+      () => {
+        syncResetBrowseFiltersBtn();
+        renderBrowseGridFromMemory();
+      }
+    );
+
+    bindPillGroup(dom.weekdayTabs, 'weekday', () => selectedWeekday, (nextDay) => {
+      selectedWeekday = nextDay || 'all';
       renderBrowseGridFromMemory();
     });
 
-    // 串流平台篩選 Pills（Browse）
-    dom.platformPills?.addEventListener('click', (e) => {
-      const btn = e.target.closest('.filter-pill');
-      if (!btn) return;
-      const nextPlatform = btn.dataset.platform || 'all';
-      if (nextPlatform === browsePlatform) return;
-      browsePlatform = nextPlatform;
-      dom.platformPills.querySelectorAll('.filter-pill').forEach((b) => {
-        b.classList.toggle('active', b === btn);
-      });
-      renderBrowseGridFromMemory();
+    bindPillGroup(dom.watchlistFilterPills, 'watchFilter', () => watchlistFilter, (nextFilter) => {
+      watchlistFilter = nextFilter || 'all';
+      renderWatchlistResults();
     });
 
     // 本季快篩輸入框（輕量防抖）
@@ -1907,9 +2105,13 @@
       clearTimeout(quickTimer);
       quickTimer = setTimeout(() => {
         browseQuickQuery = e.target.value || '';
+        syncResetBrowseFiltersBtn();
         renderBrowseGridFromMemory();
       }, 150);
     });
+
+    // 一鍵重設篩選
+    dom.resetBrowseFiltersBtn?.addEventListener('click', resetBrowseFilters);
 
     // 排序選單（Browse）
     dom.browseSortSelect?.addEventListener('change', (e) => {
@@ -1924,16 +2126,6 @@
       syncBrowseViewButton();
       renderBrowseGridFromMemory();
       showToast(browseViewMode === 'weekly' ? '📆 已切換為每週放送時間表' : '⊞ 已切換為網格總覽');
-    });
-
-    // 週曆星期篩選列
-    dom.weekdayTabs?.addEventListener('click', (e) => {
-      const btn = e.target.closest('.weekday-pill');
-      if (!btn) return;
-      const nextDay = btn.dataset.weekday ?? 'all';
-      if (String(nextDay) === String(selectedWeekday)) return;
-      selectedWeekday = nextDay;
-      renderBrowseGridFromMemory();
     });
 
     // 手機單欄 / 雙欄密度切換
@@ -1966,39 +2158,51 @@
     dom.hideWatchedToggle?.addEventListener('click', onToggleHideWatched);
     dom.discoverHideWatchedToggle?.addEventListener('click', onToggleHideWatched);
 
-    // 隨機抽番按鈕（頁內直接展開推薦卡，不跳彈窗）
-    dom.browseRandomBtn?.addEventListener('click', () => pickRandomFromCurrentView());
-    dom.discoverRandomBtn?.addEventListener('click', () => pickRandomFromCurrentView());
-    dom.watchlistRandomBtn?.addEventListener('click', () => pickRandomFromCurrentView());
-    dom.stickyRandomBtn?.addEventListener('click', () =>
-      pickRandomFromCurrentView({ scrollIntoViewIfHidden: true })
-    );
-    dom.spotlightRerollBtn?.addEventListener('click', () => pickRandomFromCurrentView());
-    dom.spotlightCloseBtn?.addEventListener('click', hideRandomSpotlight);
-    dom.spotlightDetailBtn?.addEventListener('click', () => {
-      if (!activeSpotlightItem) return;
-      const opener = currentRenderedOpeners[activeSpotlightItem.index];
-      if (typeof opener === 'function') opener(false);
-    });
-
-    const onSpotlightWatchToggle = (targetStatus) => {
-      if (!activeSpotlightItem?.bgmId) return;
-      const { bgmId, title, originalTitle, dateStr, item } = activeSpotlightItem;
-      const next = toggleWatchWithToast(
-        {
-          bgmId,
-          title,
-          originalTitle,
-          begin: dateStr !== '不詳' ? dateStr : '',
-          type: item.type || '',
-          sites: item.sites,
-        },
-        targetStatus
-      );
-      handleGlobalWatchChange(bgmId, next);
+    // 複選模式勾選開關（Browse & Discover 同步，預設關閉＝單選）
+    const trimSetToSingle = (set) => {
+      if (set.size <= 1) return false;
+      const first = set.values().next().value;
+      set.clear();
+      set.add(first);
+      return true;
     };
-    dom.spotlightPlanBtn?.addEventListener('click', () => onSpotlightWatchToggle('plan'));
-    dom.spotlightWatchedBtn?.addEventListener('click', () => onSpotlightWatchToggle('watched'));
+
+    const onToggleMultiSelect = (e) => {
+      multiSelectEnabled = Boolean(e.target.checked);
+      writePref(PREF_MULTI_SELECT_KEY, multiSelectEnabled);
+      syncMultiSelectToggles();
+
+      if (!multiSelectEnabled) {
+        const trimmedRegion = trimSetToSingle(browseRegions);
+        const trimmedType = trimSetToSingle(browseMediaTypes);
+        const trimmedPlat = trimSetToSingle(browsePlatforms);
+        const trimmedTags = trimSetToSingle(discoverTags);
+
+        if (trimmedRegion) {
+          writePref(PREF_REGION_KEY, JSON.stringify([...browseRegions]));
+          syncRegionPills();
+        }
+        if (trimmedType) syncMediaTypePills();
+        if (trimmedPlat) syncPlatformPills();
+        if (trimmedTags) syncDiscoverTagPills();
+
+        if (currentMode === 'browse' && trimmedRegion) renderBrowseResults();
+        else if (currentMode === 'browse' && (trimmedType || trimmedPlat)) renderBrowseGridFromMemory();
+        else if (currentMode === 'discover' && trimmedTags) runDiscoverQuery({ append: false });
+      }
+
+      showToast(multiSelectEnabled ? '☑️ 已開啟複選篩選模式' : '已切換回單選篩選模式');
+    };
+    dom.multiSelectToggle?.addEventListener('change', onToggleMultiSelect);
+    dom.discoverMultiSelectToggle?.addEventListener('change', onToggleMultiSelect);
+
+    // 隨機抽番按鈕（交由 spotlight 模組原地展開）
+    dom.browseRandomBtn?.addEventListener('click', () => spotlight.pickRandom());
+    dom.discoverRandomBtn?.addEventListener('click', () => spotlight.pickRandom());
+    dom.watchlistRandomBtn?.addEventListener('click', () => spotlight.pickRandom());
+    dom.stickyRandomBtn?.addEventListener('click', () =>
+      spotlight.pickRandom({ scrollIntoViewIfHidden: true })
+    );
 
     // 黏性導覽列 & 懸浮回頂部
     dom.stickyPrevBtn?.addEventListener('click', () => stepSeason(-1, { scrollToTop: true }));
@@ -2006,16 +2210,8 @@
     dom.stickyTopBtn?.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
     dom.floatingTopBtn?.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
 
-    // 找番探索控制項
-    dom.discoverTagPills?.addEventListener('click', (e) => {
-      const btn = e.target.closest('.filter-pill');
-      if (!btn) return;
-      const nextTag = btn.dataset.tag ?? '';
-      if (nextTag === discoverTag && discoverState.loaded) return;
-      discoverTag = nextTag;
-      dom.discoverTagPills.querySelectorAll('.filter-pill').forEach((b) => {
-        b.classList.toggle('active', b === btn);
-      });
+    // 找番探索控制項（題材標籤支援複選交集）
+    syncDiscoverTagPills = bindMultiPillGroup(dom.discoverTagPills, 'tag', '', discoverTags, () => {
       runDiscoverQuery({ append: false });
     });
 
@@ -2052,18 +2248,7 @@
       else if (currentMode === 'discover') runDiscoverQuery({ append: true });
     });
 
-    // 我的追番子篩選 & 匯出／匯入 JSON
-    dom.watchlistFilterPills?.addEventListener('click', (e) => {
-      const btn = e.target.closest('.filter-pill');
-      if (!btn) return;
-      const nextFilter = btn.dataset.watchFilter || 'all';
-      if (nextFilter === watchlistFilter) return;
-      watchlistFilter = nextFilter;
-      dom.watchlistFilterPills.querySelectorAll('.filter-pill').forEach((b) => {
-        b.classList.toggle('active', b === btn);
-      });
-      renderWatchlistResults();
-    });
+    // 我的追番匯出／匯入 JSON
 
     dom.exportWatchlistBtn?.addEventListener('click', () => {
       const counts = getWatchlistCounts();
@@ -2125,7 +2310,6 @@
     bindInternalControlEvents,
     setAnimeDatabase,
     selectSeason,
-    handleYearChange,
     stepSeason,
     goToCurrentSeason,
     renderSkeletonGrid,

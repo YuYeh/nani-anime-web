@@ -55,6 +55,14 @@
   const STRICT_JP_KANA_REGEX = /[\u3041-\u3096\u30A1-\u30FA]/g;
   const HAN_REGEX = /[\u4E00-\u9FFF]/g;
   const HANGUL_REGEX = /[\uAC00-\uD7AF\u1100-\u11FF]/g;
+  const SEQUEL_TITLE_REGEX = /(第[2-9二三四五六七八九十\d]+[季期部]|Season\s*[2-9]|Part\s*[2-9]|\bII\b|\bIII\b|\bIV\b|2nd|3rd|續篇|続編|VS\.)/i;
+  const NORMALIZE_MATCH_REGEX = /[\s\p{P}\p{S}]+/gu;
+  const WIKI_STORY_SECTION_REGEX = /(?:^|\n)==+\s*(?:故事|劇情|情節|概要|簡介)[^=\r\n]*==+\s*\n+([\s\S]+?)(?=\n==|$)/;
+  const SEASON_NUM_REGEX = /(?:第\s*(\d+)\s*[季期部]|Season\s*(\d+)|(\d+)(?:nd|rd|th)\s*Season)/i;
+  const SEASON_CN_REGEX = /第([二三四五六七八九])[季期部]/;
+  const SEASON_SUFFIX_REGEX = /(?:第[\d二三四五六七八九十]+[季期部]|Season\s*\d+|Part\s*\d+|\b(?:II|III|IV)\b|\d+(?:nd|rd|th)\s*Season).*/gi;
+  const TMDB_V3_KEY_REGEX = /^[a-f0-9]{32}$/i;
+  const CN_SEASON_MAP = { 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
 
   const STAFF_KEY_MAP = {
     原作: '原作',
@@ -300,15 +308,13 @@
   // Chinese Wikipedia zh-tw Fallback (Strict Verification)
   // ============================================================================
 
-  const isLikelySequelTitle = (title = '', originalTitle = '') => {
-    const pattern = /(第[2-9二三四五六七八九十\d]+[季期部]|Season\s*[2-9]|Part\s*[2-9]|\bII\b|\bIII\b|\bIV\b|2nd|3rd|續篇|続編|VS\.)/i;
-    return pattern.test(String(title)) || pattern.test(String(originalTitle));
-  };
+  const isLikelySequelTitle = (title = '', originalTitle = '') =>
+    SEQUEL_TITLE_REGEX.test(String(title)) || SEQUEL_TITLE_REGEX.test(String(originalTitle));
 
   const normalizeMatchStr = (str) =>
     String(str || '')
       .toLowerCase()
-      .replace(/[\s\p{P}\p{S}]+/gu, '');
+      .replace(NORMALIZE_MATCH_REGEX, '');
 
   const truncateCleanly = (text, maxLen = 380) => {
     const trimmed = text.trim();
@@ -358,9 +364,7 @@
 
         if (!matchedOrig && !matchedZh) continue;
 
-        const sectionMatch = extract.match(
-          /(?:^|\n)==+\s*(?:故事|劇情|情節|概要|簡介)[^=\r\n]*==+\s*\n+([\s\S]+?)(?=\n==|$)/
-        );
+        const sectionMatch = extract.match(WIKI_STORY_SECTION_REGEX);
         if (!sectionMatch || !sectionMatch[1]) continue;
 
         const paras = sectionMatch[1]
@@ -529,14 +533,13 @@
 
   const extractSeasonNumber = (title = '', originalTitle = '') => {
     const combined = `${title} ${originalTitle}`;
-    const numMatch = combined.match(/(?:第\s*(\d+)\s*[季期部]|Season\s*(\d+)|(\d+)(?:nd|rd|th)\s*Season)/i);
+    const numMatch = combined.match(SEASON_NUM_REGEX);
     if (numMatch) {
       const n = Number(numMatch[1] || numMatch[2] || numMatch[3]);
       if (n >= 2 && n <= 20) return n;
     }
-    const cnMap = { 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
-    const cnMatch = combined.match(/第([二三四五六七八九])[季期部]/);
-    if (cnMatch && cnMap[cnMatch[1]]) return cnMap[cnMatch[1]];
+    const cnMatch = combined.match(SEASON_CN_REGEX);
+    if (cnMatch && CN_SEASON_MAP[cnMatch[1]]) return CN_SEASON_MAP[cnMatch[1]];
     if (/\bIII\b/.test(combined)) return 3;
     if (/\bII\b/.test(combined)) return 2;
     return 1;
@@ -544,13 +547,13 @@
 
   const stripSeasonSuffix = (str) =>
     String(str || '')
-      .replace(/(?:第[\d二三四五六七八九十]+[季期部]|Season\s*\d+|Part\s*\d+|\b(?:II|III|IV)\b|\d+(?:nd|rd|th)\s*Season).*/gi, '')
+      .replace(SEASON_SUFFIX_REGEX, '')
       .trim();
 
   const buildTmdbRequest = (pathAndQuery, token) => {
     const cleanToken = String(token || '').trim();
     // 支援 TMDB v4 Read Access Token (JWT) 與 v3 32碼 API Key
-    const isV3Key = /^[a-f0-9]{32}$/i.test(cleanToken);
+    const isV3Key = TMDB_V3_KEY_REGEX.test(cleanToken);
     if (isV3Key) {
       const sep = pathAndQuery.includes('?') ? '&' : '?';
       return {
@@ -984,6 +987,25 @@
     return links;
   };
 
+  /**
+   * 共用建立串流平台連結徽章 DocumentFragment（供卡片與頁內精選推薦卡共用）
+   */
+  const createStreamingBadgesFragment = (sites, siteMeta = {}) => {
+    const links = buildStreamingLinks(sites, siteMeta);
+    if (links.length === 0) return null;
+    const frag = document.createDocumentFragment();
+    links.forEach(({ label, url }) => {
+      const a = document.createElement('a');
+      a.href = url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.className = 'link-badge';
+      a.textContent = label;
+      frag.appendChild(a);
+    });
+    return frag;
+  };
+
   const getCurrentYearAndQuarter = () => {
     const now = new Date();
     return {
@@ -1131,7 +1153,7 @@
       rank: Number(details?.rating?.rank) || null,
       eps: details?.total_episodes ?? details?.eps ?? '不詳',
       date: details?.date ?? fallbackDate,
-      platform: details?.platform ? toTraditional(details.platform) : 'TV 動畫',
+      platform: details?.platform ? toTraditional(details.platform) : '',
       tags: extractTopTags(details?.tags, 8),
       staff: extractStaffFromInfobox(details?.infobox),
     };
@@ -1156,6 +1178,7 @@
     setCachedDatabase,
     sanitizeExternalUrl,
     buildStreamingLinks,
+    createStreamingBadgesFragment,
     getCurrentYearAndQuarter,
     enrichAnimeItem,
     getChineseTitle,

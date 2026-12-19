@@ -261,15 +261,6 @@
     return task;
   };
 
-  const prioritizeSubjectDetails = (task) => {
-    if (!task || !isTaskActive(task)) return;
-    const idx = apiQueue.indexOf(task);
-    if (idx > 0) {
-      apiQueue.splice(idx, 1);
-      apiQueue.unshift(task);
-    }
-  };
-
   const clearApiQueue = () => {
     queueGeneration += 1;
     apiQueue.length = 0;
@@ -541,13 +532,79 @@
     };
   };
 
+  const ALLOWED_RELATIONS = new Set([
+    '前传',
+    '续集',
+    '番外篇',
+    '剧场版',
+    '衍生',
+    '主线故事',
+    '相同世界观',
+    '总集篇',
+    '其他',
+  ]);
+  const relationsCache = new Map();
+
+  /**
+   * 懶載入動畫同系列關聯作品（前傳／續篇／劇場版／番外篇），僅於開啟彈窗時查詢並快取於記憶體
+   */
+  const fetchSubjectRelations = async (id, { signal } = {}) => {
+    const key = String(id || '');
+    if (!key) return [];
+    if (relationsCache.has(key)) return relationsCache.get(key);
+
+    try {
+      const res = await fetchWithTimeout(`${BGM_API_BASE}/subjects/${key}/subjects`, { signal }, 6000);
+      if (!res.ok) return [];
+      const list = await res.json();
+      if (!Array.isArray(list)) return [];
+
+      const store = window.NaniAnime.store;
+      const seen = new Set();
+      const relations = [];
+
+      for (const rel of list) {
+        if (rel?.type !== 2 || !rel?.id) continue;
+        if (!ALLOWED_RELATIONS.has(rel.relation)) continue;
+        const relId = String(rel.id);
+        if (relId === key || seen.has(relId)) continue;
+        seen.add(relId);
+
+        const dbMatch = store?.getDbItemByBgmId?.(relId) ?? null;
+        const officialHant = dbMatch?.titleTranslate?.['zh-Hant']?.[0];
+        const title = toTraditional(officialHant || rel.name_cn || rel.name || '');
+
+        relations.push({
+          id: relId,
+          relation: toTraditional(rel.relation),
+          title,
+          originalTitle: rel.name && rel.name !== title ? rel.name : '',
+          image: rel.images?.common ?? rel.images?.medium ?? '',
+          sites: dbMatch?.sites ?? [{ site: 'bangumi', id: relId }],
+          begin: dbMatch?.begin ?? '',
+        });
+        if (relations.length >= 8) break;
+      }
+
+      if (relationsCache.size >= 80) {
+        const oldestKey = relationsCache.keys().next().value;
+        relationsCache.delete(oldestKey);
+      }
+      relationsCache.set(key, relations);
+      return relations;
+    } catch (err) {
+      if (err?.name === 'AbortError' && signal?.aborted) throw err;
+      return [];
+    }
+  };
+
   window.NaniAnime = window.NaniAnime || {};
   window.NaniAnime.api = {
     loadAnimeDatabase,
     queueFetchSubjectDetails,
-    prioritizeSubjectDetails,
     clearApiQueue,
     fetchSubjectDetailsLive,
+    fetchSubjectRelations,
     searchAnimeSubjects,
     fetchSeasonCompleteFromBangumi,
     discoverAnimeSubjects,
