@@ -53,7 +53,7 @@
     </section>
 
     <!-- 面板 2：關鍵字搜尋 -->
-    <section class="tab-content" id="paneSearch" role="tabpanel" aria-labelledby="tabSearchBtn">
+    <section class="tab-content" id="paneSearch" role="tabpanel" aria-labelledby="tabSearchBtn" hidden>
       <div class="search-box-wrapper">
         <input type="text" id="searchInput" placeholder="輸入想搜尋的動畫名稱..." aria-label="動畫搜尋關鍵字" />
         <button type="button" id="searchBtn">搜尋</button>
@@ -92,11 +92,21 @@
               <div class="meta-item"><span>話數：</span><strong id="modalEps">--</strong></div>
               <div class="meta-item"><span>類型：</span><strong id="modalType">TV 動畫</strong></div>
             </div>
+            <div class="modal-staff" id="modalStaff" hidden></div>
+            <div class="modal-tags" id="modalTags" hidden></div>
+            <div class="modal-links" id="modalLinks" hidden></div>
           </div>
         </div>
         <div class="modal-desc">
-          <h3 class="modal-summary-title">劇情簡介</h3>
+          <div class="modal-summary-header">
+            <h3 class="modal-summary-title">劇情簡介</h3>
+            <span class="source-badge" id="modalSummarySource" hidden></span>
+          </div>
           <p class="modal-summary-content" id="modalSummary">載入中...</p>
+          <details class="modal-original" id="modalOriginalDetails" hidden>
+            <summary>查看外語原文</summary>
+            <p class="modal-original-content" id="modalOriginalContent"></p>
+          </details>
         </div>
       </div>
     </div>
@@ -104,7 +114,9 @@
 
   <!-- 模組腳本依序延遲載入（支援直接雙擊本機 HTML 與 GitHub Pages） -->
   <script defer src="js/utils.js"></script>
+  <script defer src="js/store.js"></script>
   <script defer src="js/api.js"></script>
+  <script defer src="js/modal.js"></script>
   <script defer src="js/ui.js"></script>
   <script defer src="js/app.js"></script>
 </body>

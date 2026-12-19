@@ -6,480 +6,959 @@
   // ============================================================================
 
   const PLACEHOLDER_IMAGE = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 350">
-    <rect width="250" height="350" fill="#161720"/>
-    <text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle"
-      fill="#6b7280" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
-      font-size="18">暫無圖片</text>
-  </svg>`
-)}`;
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 350">
+      <rect width="250" height="350" fill="#161720"/>
+      <text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle"
+        fill="#6b7280" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="18">暫無圖片</text>
+    </svg>`
+  )}`;
 
   const SEASON_LIST = [
-  { month: 1, label: '1 月 (冬)' },
-  { month: 4, label: '4 月 (春)' },
-  { month: 7, label: '7 月 (夏)' },
-  { month: 10, label: '10 月 (秋)' },
-];
+    { month: 1, label: '1 月 (冬)' },
+    { month: 4, label: '4 月 (春)' },
+    { month: 7, label: '7 月 (夏)' },
+    { month: 10, label: '10 月 (秋)' },
+  ];
 
   const SEASON_NAMES = {
-  1: '冬',
-  4: '春',
-  7: '夏',
-  10: '秋',
-};
+    1: '冬',
+    4: '春',
+    7: '夏',
+    10: '秋',
+  };
 
-const CACHE_PREFIX = 'bgm_v7_subject_';
-const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 天
-const OPENCC_FALLBACK_URL = 'https://unpkg.com/opencc-js@1.4.1/dist/umd/full.js';
-const JP_HEADER_REGEX = /(\n|\r|\s)*(\[日文原文\]|【日文原文】|\[日文\]|【日文】|\[原文\]|【原文】|\[简介原文\])/i;
-const CN_HEADER_REGEX = /(\n|\r|\s)*(【簡體原文】|\[簡體原文\]|【繁體原文】|\[繁體原文\]|【簡介】|\[简介\])/gi;
+  const ALLOWED_SITES = {
+    bahamut: '動畫瘋',
+    bilibili: 'B站',
+    netflix: 'Netflix',
+    iqiyi: '愛奇藝',
+    muse: '木棉花',
+    ani_one: 'Ani-One',
+  };
 
-// ============================================================================
-// OpenCC Initialization & Traditional Chinese Conversion
-// ============================================================================
+  const CACHE_PREFIX = 'bgm_v8_subject_';
+  const LEGACY_CACHE_PREFIXES = ['bgm_v7_subject_'];
+  const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 天
 
-let converterCN = null;
-let converterJP = null;
-let openCCInitPromise = null;
+  const DB_NAME = 'nani_anime_db';
+  const DB_VERSION = 1;
+  const DB_STORE = 'meta';
+  const DB_KEY = 'bangumi_data_v1';
 
-const createConverters = () => {
-  if (typeof window.OpenCC === 'undefined') return false;
-  try {
-    converterCN = window.OpenCC.Converter({ from: 'cn', to: 'tw' });
+  const OPENCC_FALLBACK_URL = 'https://unpkg.com/opencc-js@1.4.1/dist/umd/full.js';
+  const JP_HEADER_REGEX = /(\n|\r|\s)*(\[日文原文\]|【日文原文】|\[日文\]|【日文】|\[原文\]|【原文】|\[简介原文\]|【简介原文】|\[簡介原文\]|【簡介原文】)/i;
+  const CN_HEADER_REGEX = /(\n|\r|\s)*(【簡體原文】|\[簡體原文\]|【繁體原文】|\[繁體原文\]|【簡介】|\[简介\])/gi;
+
+  // 嚴格日文假名區段：明確排除全形間隔號 ・ (\u30FB) 與長音符 ー (\u30FC)
+  const STRICT_JP_KANA_REGEX = /[\u3041-\u3096\u30A1-\u30FA]/g;
+  const HAN_REGEX = /[\u4E00-\u9FFF]/g;
+  const HANGUL_REGEX = /[\uAC00-\uD7AF\u1100-\u11FF]/g;
+
+  const STAFF_KEY_MAP = {
+    原作: '原作',
+    导演: '導演',
+    監督: '導演',
+    动画制作: '動畫製作',
+    アニメーション制作: '動畫製作',
+  };
+
+  // ============================================================================
+  // OpenCC Initialization & Traditional Chinese Conversion (cn -> twp)
+  // ============================================================================
+
+  let converterCN = null;
+  let openCCReady = false;
+  let openCCInitPromise = null;
+
+  const createConverters = () => {
+    if (typeof window.OpenCC === 'undefined') return false;
     try {
-      converterJP = window.OpenCC.Converter({ from: 'jp', to: 'tw' });
+      try {
+        converterCN = window.OpenCC.Converter({ from: 'cn', to: 'twp' });
+      } catch (twpErr) {
+        console.warn('OpenCC twp 詞彙轉換不可用，改用 tw:', twpErr);
+        converterCN = window.OpenCC.Converter({ from: 'cn', to: 'tw' });
+      }
+      openCCReady = true;
+      return true;
     } catch (e) {
-      console.warn('OpenCC JP 轉換器跳過:', e);
-    }
-    return true;
-  } catch (e) {
-    console.warn('OpenCC 初始化失敗:', e);
-    return false;
-  }
-};
-
-const loadExternalScript = (src) => new Promise((resolve, reject) => {
-  const script = document.createElement('script');
-  script.src = src;
-  script.async = true;
-  script.onload = () => resolve();
-  script.onerror = () => reject(new Error(`無法載入腳本: ${src}`));
-  document.head.appendChild(script);
-});
-
-/**
- * 初始化 OpenCC（若主 CDN 未載入則自動切換 unpkg 備援，不拋出錯誤）
- */
-const initOpenCC = () => {
-  if (openCCInitPromise) return openCCInitPromise;
-
-  openCCInitPromise = (async () => {
-    if (createConverters()) return true;
-
-    console.warn('jsDelivr 載入 OpenCC 失敗，嘗試 unpkg 備用...');
-    try {
-      await loadExternalScript(OPENCC_FALLBACK_URL);
-      return createConverters();
-    } catch (err) {
-      console.warn('OpenCC 備援 CDN 亦載入失敗，將略過自動繁簡轉換:', err);
+      console.warn('OpenCC 初始化失敗:', e);
       return false;
     }
-  })();
+  };
 
-  return openCCInitPromise;
-};
+  const loadExternalScript = (src) => new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = src;
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error(`無法載入腳本: ${src}`));
+    document.head.appendChild(script);
+  });
 
-/**
- * 將簡體中文與日文漢字轉為臺灣繁體中文
- */
-const toTraditional = (text) => {
-  if (!text) return '';
-  let result = text;
-  if (converterCN) {
-    try {
-      result = converterCN(result);
-    } catch {
-      // ignore conversion failure
-    }
-  }
-  if (converterJP) {
-    try {
-      result = converterJP(result);
-    } catch {
-      // ignore conversion failure
-    }
-  }
-  return result;
-};
+  const initOpenCC = () => {
+    if (openCCInitPromise) return openCCInitPromise;
 
-// ============================================================================
-// Language Detection & Translation
-// ============================================================================
+    openCCInitPromise = (async () => {
+      if (createConverters()) return true;
 
-/**
- * 判斷字串是否包含日文假名 (平假名 \u3040-\u309F 或 片假名 \u30A0-\u30FF)
- */
-const hasJapaneseKana = (text) => {
-  if (!text || typeof text !== 'string') return false;
-  return /[\u3040-\u309F\u30A0-\u30FF]/.test(text);
-};
-
-/**
- * 判斷字串是否為「非中文」（包含日文假名、韓文或英文外語內容）
- */
-const isNonChineseText = (text) => {
-  if (!text || typeof text !== 'string') return false;
-  if (/[\u3040-\u309F\u30A0-\u30FF]/.test(text)) return true;
-  if (/[\uAC00-\uD7AF\u1100-\u11FF]/.test(text)) return true;
-
-  const hasChineseHan = /[\u4E00-\u9FFF]/.test(text);
-  const hasEnglishWords = /[a-zA-Z]{4,}/.test(text);
-  return !hasChineseHan && hasEnglishWords;
-};
-
-/**
- * 判斷原始簡介是否需要呼叫外部翻譯 API
- */
-const needsSummaryTranslation = (rawSummaryText) => {
-  if (!rawSummaryText || typeof rawSummaryText !== 'string') return false;
-  const text = rawSummaryText.trim();
-  if (!text) return false;
-
-  const match = text.match(JP_HEADER_REGEX);
-  let chinesePart = '';
-  let foreignPart = '';
-
-  if (match && match.index !== undefined) {
-    chinesePart = text.slice(0, match.index).trim();
-    foreignPart = text.slice(match.index + match[0].length).trim();
-  } else if (hasJapaneseKana(text)) {
-    foreignPart = text;
-  } else {
-    chinesePart = text;
-  }
-
-  chinesePart = chinesePart.replace(CN_HEADER_REGEX, '').trim();
-
-  if (!chinesePart && foreignPart) {
-    return isNonChineseText(foreignPart);
-  }
-  if (hasJapaneseKana(chinesePart)) {
-    return true;
-  }
-  return false;
-};
-
-/**
- * 帶超時與外部 AbortSignal 支援的 fetch
- */
-const fetchWithTimeout = async (url, options = {}, timeoutMs = 8000) => {
-  const { signal: externalSignal, ...fetchOptions } = options;
-  const controller = new AbortController();
-  let timedOut = false;
-
-  const onExternalAbort = () => controller.abort(externalSignal?.reason);
-
-  if (externalSignal) {
-    if (externalSignal.aborted) {
-      controller.abort(externalSignal.reason);
-    } else {
-      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
-    }
-  }
-
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort(new DOMException(`Request timed out after ${timeoutMs}ms`, 'TimeoutError'));
-  }, timeoutMs);
-
-  try {
-    return await fetch(url, { ...fetchOptions, signal: controller.signal });
-  } catch (err) {
-    if (timedOut) {
-      const timeoutErr = new Error(`請求逾時（${Math.round(timeoutMs / 1000)} 秒）`);
-      timeoutErr.name = 'TimeoutError';
-      throw timeoutErr;
-    }
-    throw err;
-  } finally {
-    clearTimeout(timer);
-    if (externalSignal) {
-      externalSignal.removeEventListener('abort', onExternalAbort);
-    }
-  }
-};
-
-/**
- * 自動將日文/外語內文翻譯為繁體中文 (免費 Google Translate API)
- */
-const translateJapaneseToChinese = async (text, { signal } = {}) => {
-  if (!text || !isNonChineseText(text)) return toTraditional(text);
-  try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-TW&dt=t&q=${encodeURIComponent(text)}`;
-    const res = await fetchWithTimeout(url, { signal }, 5000);
-    if (!res.ok) return toTraditional(text);
-    const result = await res.json();
-    if (result && result[0]) {
-      const translatedStr = result[0].map((part) => part[0]).filter(Boolean).join('');
-      return translatedStr ? toTraditional(translatedStr) : toTraditional(text);
-    }
-  } catch (err) {
-    if (err?.name === 'AbortError' && signal?.aborted) {
-      throw err;
-    }
-    console.warn('自動翻譯跳過:', err);
-  }
-  return toTraditional(text);
-};
-
-/**
- * 解析 Bangumi 簡介文本：
- * 1. 簡體中文：直接轉繁體中文（不列原文）。
- * 2. 外語(日文/英文等)：翻譯為繁體中文，並在內文下方直接附上 [原文] 段落。
- */
-const parseSummaryAndOriginal = async (rawSummaryText, { signal } = {}) => {
-  if (!rawSummaryText || typeof rawSummaryText !== 'string') {
-    return '目前暫無簡介資訊。';
-  }
-
-  const text = rawSummaryText.trim();
-  if (!text) return '目前暫無簡介資訊。';
-
-  let chinesePart = '';
-  let foreignPart = '';
-
-  const match = text.match(JP_HEADER_REGEX);
-  if (match && match.index !== undefined) {
-    chinesePart = text.slice(0, match.index).trim();
-    foreignPart = text.slice(match.index + match[0].length).trim();
-  } else if (hasJapaneseKana(text)) {
-    foreignPart = text;
-  } else {
-    chinesePart = text;
-  }
-
-  chinesePart = chinesePart.replace(CN_HEADER_REGEX, '').trim();
-
-  if (!chinesePart && foreignPart) {
-    chinesePart = await translateJapaneseToChinese(foreignPart, { signal });
-  } else if (hasJapaneseKana(chinesePart)) {
-    foreignPart = foreignPart || chinesePart;
-    chinesePart = await translateJapaneseToChinese(chinesePart, { signal });
-  }
-
-  const finalSummary = toTraditional(chinesePart || text);
-
-  if (foreignPart && isNonChineseText(foreignPart) && foreignPart.trim() !== finalSummary) {
-    return `${finalSummary}\n\n[原文]\n${foreignPart.trim()}`;
-  }
-
-  return finalSummary;
-};
-
-// ============================================================================
-// Safe localStorage Cache (7-day TTL & Quota Eviction)
-// ============================================================================
-
-const isValidCacheId = (id) => id !== null && id !== undefined && id !== '' && String(id) !== 'null';
-
-const cleanupCorruptCache = () => {
-  try {
-    localStorage.removeItem(`${CACHE_PREFIX}null`);
-    localStorage.removeItem(`${CACHE_PREFIX}undefined`);
-  } catch {
-    // ignore storage access issues
-  }
-};
-
-const getCachedSubject = (id) => {
-  if (!isValidCacheId(id)) return null;
-  try {
-    const key = `${CACHE_PREFIX}${id}`;
-    const raw = localStorage.getItem(key);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') {
-      localStorage.removeItem(key);
-      return null;
-    }
-    if (parsed._cachedAt && Date.now() - parsed._cachedAt > CACHE_TTL_MS) {
-      localStorage.removeItem(key);
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-};
-
-const evictOldestCacheEntries = () => {
-  const entries = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    if (!key || !key.startsWith(CACHE_PREFIX)) continue;
-    let cachedAt = 0;
-    try {
-      const parsed = JSON.parse(localStorage.getItem(key));
-      cachedAt = Number(parsed?._cachedAt) || 0;
-    } catch {
-      cachedAt = 0;
-    }
-    entries.push({ key, cachedAt });
-  }
-
-  entries.sort((a, b) => a.cachedAt - b.cachedAt);
-  const removeCount = Math.min(entries.length, Math.max(10, Math.ceil(entries.length * 0.3)));
-  for (let i = 0; i < removeCount; i++) {
-    localStorage.removeItem(entries[i].key);
-  }
-  return removeCount;
-};
-
-const setCachedSubject = (id, data) => {
-  if (!isValidCacheId(id) || !data) return false;
-  const key = `${CACHE_PREFIX}${id}`;
-  const payload = JSON.stringify({ ...data, _cachedAt: Date.now() });
-
-  try {
-    localStorage.setItem(key, payload);
-    return true;
-  } catch {
-    // 超過配額時自動淘汰最舊的 30% 快取後重試一次
-    try {
-      const removed = evictOldestCacheEntries();
-      if (removed > 0) {
-        localStorage.setItem(key, payload);
-        return true;
+      console.warn('jsDelivr 載入 OpenCC 失敗，嘗試 unpkg 備用...');
+      try {
+        await loadExternalScript(OPENCC_FALLBACK_URL);
+        return createConverters();
+      } catch (err) {
+        console.warn('OpenCC 備援 CDN 亦載入失敗，將略過自動繁簡轉換:', err);
+        return false;
       }
+    })();
+
+    return openCCInitPromise;
+  };
+
+  const isOpenCCReady = () => openCCReady;
+
+  /**
+   * 將簡體中文轉為臺灣繁體中文（僅套用 cn -> twp，不套用 jp -> tw 避免誤改中文與混雜日文）
+   */
+  const toTraditional = (text) => {
+    if (!text) return '';
+    if (!converterCN) return text;
+    try {
+      return converterCN(text);
     } catch {
-      // ignore if still failing (e.g., private browsing quota)
+      return text;
     }
-    return false;
-  }
-};
-
-// ============================================================================
-// URL, Date & Data Normalization Helpers
-// ============================================================================
-
-/**
- * 僅允許 http / https 外部網址，防止 javascript: 等 XSS 注入
- */
-const sanitizeExternalUrl = (url) => {
-  if (!url || typeof url !== 'string') return null;
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return parsed.href;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-};
-
-/**
- * 依系統當前日期計算對應季度 ({ year, month }，month 為 1/4/7/10)
- */
-const getCurrentYearAndQuarter = () => {
-  const now = new Date();
-  return {
-    year: now.getFullYear(),
-    month: Math.floor(now.getMonth() / 3) * 3 + 1,
   };
-};
 
-/**
- * 解析開播日期字串，回傳 { year, month }
- * 純日期格式 (YYYY-MM 或 YYYY-MM-DD) 直接擷取以避免負時區跨日偏移
- */
-const parseBeginDate = (beginStr) => {
-  if (!beginStr || typeof beginStr !== 'string') return null;
+  // ============================================================================
+  // Paragraph Language Classifier & Bilingual Summary Splitter
+  // ============================================================================
 
-  const dateOnlyMatch = beginStr.match(/^(\d{4})-(\d{2})(?:-(\d{2}))?$/);
-  if (dateOnlyMatch) {
+  const hasJapaneseKana = (text) => {
+    if (!text || typeof text !== 'string') return false;
+    return /[\u3041-\u3096\u30A1-\u30FA]/.test(text);
+  };
+
+  const isNonChineseText = (text) => {
+    if (!text || typeof text !== 'string') return false;
+    const lang = classifyParagraph(text);
+    return lang !== 'zh';
+  };
+
+  /**
+   * 判定單一段落的語系：'zh' | 'ja' | 'ko' | 'en'
+   * 排除 ・ / ー 並容許中文簡介內少量人名讀音或角色名假名
+   */
+  const classifyParagraph = (para) => {
+    if (!para || typeof para !== 'string') return 'zh';
+    const text = para.trim();
+    if (!text) return 'zh';
+
+    const kanaMatches = text.match(STRICT_JP_KANA_REGEX);
+    const kanaCount = kanaMatches ? kanaMatches.length : 0;
+    const hanMatches = text.match(HAN_REGEX);
+    const hanCount = hanMatches ? hanMatches.length : 0;
+    const hangulMatches = text.match(HANGUL_REGEX);
+    const hangulCount = hangulMatches ? hangulMatches.length : 0;
+
+    if (kanaCount > 0) {
+      const kanaRatio = kanaCount / Math.max(1, kanaCount + hanCount);
+      if (hanCount > 0 && kanaRatio < 0.12 && kanaCount <= 12) {
+        return 'zh';
+      }
+      return 'ja';
+    }
+    if (hangulCount > 0) return 'ko';
+    if (hanCount === 0 && /[a-zA-Z]{4,}/.test(text)) return 'en';
+    return 'zh';
+  };
+
+  const classifyBlocks = (blocks) => {
+    const zhBlocks = [];
+    const foreignBlocks = [];
+    let foreignLang = null;
+
+    for (const block of blocks) {
+      const trimmed = block.trim();
+      if (!trimmed) continue;
+      const lang = classifyParagraph(trimmed);
+      if (lang === 'zh') {
+        zhBlocks.push(trimmed);
+      } else {
+        foreignBlocks.push(trimmed);
+        if (!foreignLang || (foreignLang === 'en' && lang === 'ja')) {
+          foreignLang = lang;
+        }
+      }
+    }
+
     return {
-      year: Number(dateOnlyMatch[1]),
-      month: Number(dateOnlyMatch[2]),
+      chinesePart: zhBlocks.join('\n\n').trim(),
+      foreignPart: foreignBlocks.join('\n\n').trim(),
+      foreignLang: foreignLang || 'auto',
     };
-  }
-
-  const date = new Date(beginStr);
-  if (Number.isNaN(date.getTime())) {
-    const fallbackMatch = beginStr.match(/^(\d{4})-(\d{2})/);
-    return fallbackMatch
-      ? { year: Number(fallbackMatch[1]), month: Number(fallbackMatch[2]) }
-      : null;
-  }
-
-  return { year: date.getFullYear(), month: date.getMonth() + 1 };
-};
-
-/**
- * 於資料庫載入時一次性預解析年份、月份與時間戳，加速篩選與排序
- */
-const enrichAnimeItem = (item) => {
-  const dateInfo = parseBeginDate(item.begin);
-  const ts = item.begin ? Date.parse(item.begin) : Number.NaN;
-  return {
-    ...item,
-    _year: dateInfo?.year ?? null,
-    _month: dateInfo?.month ?? null,
-    _ts: Number.isNaN(ts) ? Number.MAX_SAFE_INTEGER : ts,
-    _dateStr: item.begin ? item.begin.slice(0, 10) : '不詳',
   };
-};
 
-/**
- * 取得動畫項目的繁體中文標題
- */
-const getChineseTitle = (item) => {
-  const hantTitle = item.titleTranslate?.['zh-Hant']?.[0];
-  const hansTitle = item.titleTranslate?.['zh-Hans']?.[0];
-  const title = hantTitle ?? hansTitle ?? item.title ?? '未命名動畫';
-  return toTraditional(title);
-};
+  /**
+   * 拆分 Bangumi 原始簡介為中文段落與外語原文段落
+   */
+  const splitSummarySegments = (rawSummaryText) => {
+    if (!rawSummaryText || typeof rawSummaryText !== 'string') {
+      return { chinesePart: '', foreignPart: '', foreignLang: 'auto' };
+    }
 
-/**
- * 統一格式化 Bangumi API 回傳的條目資料
- */
-const normalizeSubjectData = (details, fallbackDate = '') => {
-  const rawSummary = typeof details.summary === 'string' ? details.summary.trim() : '';
+    const text = rawSummaryText.trim();
+    if (!text) {
+      return { chinesePart: '', foreignPart: '', foreignLang: 'auto' };
+    }
 
-  return {
-    title: toTraditional(details.name_cn || details.name || ''),
-    summary: toTraditional(rawSummary) || '目前暫無簡介資訊。',
-    rawSummary,
-    needsTranslation: needsSummaryTranslation(rawSummary),
-    image:
-      details.images?.medium ??
-      details.images?.large ??
-      details.images?.common ??
-      PLACEHOLDER_IMAGE,
-    rating: details.rating?.score ?? '無',
-    eps: details.total_episodes ?? details.eps ?? '不詳',
-    date: details.date ?? fallbackDate,
-    platform: details.platform ? toTraditional(details.platform) : 'TV 動畫',
+    const headerMatch = text.match(JP_HEADER_REGEX);
+    if (headerMatch && headerMatch.index !== undefined) {
+      const beforeRaw = text.slice(0, headerMatch.index).replace(CN_HEADER_REGEX, '').trim();
+      const afterRaw = text.slice(headerMatch.index + headerMatch[0].length).trim();
+
+      const beforeParas = beforeRaw ? beforeRaw.split(/\r?\n\s*\r?\n/) : [];
+      const classifiedBefore = classifyBlocks(beforeParas);
+      const afterLang = afterRaw ? classifyParagraph(afterRaw) : 'auto';
+
+      const chinesePart = classifiedBefore.chinesePart;
+      const foreignParts = [];
+      if (classifiedBefore.foreignPart) foreignParts.push(classifiedBefore.foreignPart);
+      if (afterRaw) foreignParts.push(afterRaw);
+
+      return {
+        chinesePart,
+        foreignPart: foreignParts.join('\n\n').trim(),
+        foreignLang:
+          classifiedBefore.foreignLang !== 'auto'
+            ? classifiedBefore.foreignLang
+            : afterLang !== 'zh'
+              ? afterLang
+              : 'auto',
+      };
+    }
+
+    const cleaned = text.replace(CN_HEADER_REGEX, '').trim();
+    const paragraphs = cleaned.split(/\r?\n\s*\r?\n/).filter((p) => p.trim());
+
+    if (paragraphs.length > 1) {
+      const result = classifyBlocks(paragraphs);
+      if (result.chinesePart || result.foreignPart) {
+        return result;
+      }
+    }
+
+    // 若無空行分隔（如單一區塊多行中日並排），改以逐行分組判斷
+    const lines = cleaned.split(/\r?\n/).filter((l) => l.trim());
+    if (lines.length > 1) {
+      const lineResult = classifyBlocks(lines);
+      if (lineResult.chinesePart && lineResult.foreignPart) {
+        return {
+          chinesePart: lineResult.chinesePart.replace(/\n\n/g, '\n'),
+          foreignPart: lineResult.foreignPart.replace(/\n\n/g, '\n'),
+          foreignLang: lineResult.foreignLang,
+        };
+      }
+    }
+
+    const singleLang = classifyParagraph(cleaned);
+    if (singleLang === 'zh') {
+      return { chinesePart: cleaned, foreignPart: '', foreignLang: 'auto' };
+    }
+    return { chinesePart: '', foreignPart: cleaned, foreignLang: singleLang };
   };
-};
+
+  /**
+   * 判斷原始簡介是否需要進行維基百科備援或翻譯補齊
+   */
+  const needsSummaryTranslation = (rawSummaryText) => {
+    const { chinesePart } = splitSummarySegments(rawSummaryText);
+    return !chinesePart;
+  };
+
+  // ============================================================================
+  // Network Helper (Timeout + External AbortSignal)
+  // ============================================================================
+
+  const fetchWithTimeout = async (url, options = {}, timeoutMs = 8000) => {
+    const { signal: externalSignal, ...fetchOptions } = options;
+    const controller = new AbortController();
+    let timedOut = false;
+
+    const onExternalAbort = () => controller.abort(externalSignal?.reason);
+
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort(externalSignal.reason);
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort(new DOMException(`Request timed out after ${timeoutMs}ms`, 'TimeoutError'));
+    }, timeoutMs);
+
+    try {
+      return await fetch(url, { ...fetchOptions, signal: controller.signal });
+    } catch (err) {
+      if (timedOut) {
+        const timeoutErr = new Error(`請求逾時（${Math.round(timeoutMs / 1000)} 秒）`);
+        timeoutErr.name = 'TimeoutError';
+        throw timeoutErr;
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    }
+  };
+
+  // ============================================================================
+  // Chinese Wikipedia zh-tw Fallback (Strict Verification)
+  // ============================================================================
+
+  const isLikelySequelTitle = (title = '', originalTitle = '') => {
+    const pattern = /(第[2-9二三四五六七八九十\d]+[季期部]|Season\s*[2-9]|Part\s*[2-9]|\bII\b|\bIII\b|\bIV\b|2nd|3rd|續篇|続編|VS\.)/i;
+    return pattern.test(String(title)) || pattern.test(String(originalTitle));
+  };
+
+  const normalizeMatchStr = (str) =>
+    String(str || '')
+      .toLowerCase()
+      .replace(/[\s\p{P}\p{S}]+/gu, '');
+
+  const truncateCleanly = (text, maxLen = 380) => {
+    const trimmed = text.trim();
+    if (trimmed.length <= maxLen) return trimmed;
+    const slice = trimmed.slice(0, maxLen);
+    const lastStop = Math.max(slice.lastIndexOf('。'), slice.lastIndexOf('！'), slice.lastIndexOf('？'));
+    if (lastStop >= Math.floor(maxLen * 0.5)) {
+      return slice.slice(0, lastStop + 1);
+    }
+    return `${slice.trim()}…`;
+  };
+
+  const fetchWikipediaZhTwSummary = async ({ zhTitle = '', originalTitle = '', signal } = {}) => {
+    if (isLikelySequelTitle(zhTitle, originalTitle)) return null;
+
+    const queryTitle = (zhTitle || originalTitle || '').trim();
+    if (!queryTitle) return null;
+
+    const url =
+      'https://zh.wikipedia.org/w/api.php?action=query&generator=search' +
+      `&gsrsearch=${encodeURIComponent(queryTitle)}` +
+      '&gsrlimit=2&prop=extracts&explaintext=1&exsectionformat=wiki' +
+      '&redirects=1&variant=zh-tw&format=json&origin=*';
+
+    try {
+      const res = await fetchWithTimeout(url, { signal }, 5000);
+      if (!res.ok) return null;
+      const json = await res.json();
+      const pagesObj = json?.query?.pages;
+      if (!pagesObj) return null;
+
+      const pages = Object.values(pagesObj).sort((a, b) => (a.index ?? 99) - (b.index ?? 99));
+      const normOrig = normalizeMatchStr(originalTitle);
+      const normZh = normalizeMatchStr(zhTitle);
+
+      for (const page of pages) {
+        const extract = typeof page?.extract === 'string' ? page.extract : '';
+        if (!extract) continue;
+
+        const normPageTitle = normalizeMatchStr(page.title);
+        const normLead = normalizeMatchStr(extract.slice(0, 400));
+
+        const matchedOrig =
+          normOrig.length >= 3 && (normLead.includes(normOrig) || normPageTitle.includes(normOrig));
+        const matchedZh =
+          normZh.length >= 2 && (normLead.includes(normZh) || normPageTitle.includes(normZh));
+
+        if (!matchedOrig && !matchedZh) continue;
+
+        const sectionMatch = extract.match(
+          /(?:^|\n)==+\s*(?:故事|劇情|情節|概要|簡介)[^=\r\n]*==+\s*\n+([\s\S]+?)(?=\n==|$)/
+        );
+        if (!sectionMatch || !sectionMatch[1]) continue;
+
+        const paras = sectionMatch[1]
+          .split(/\r?\n+/)
+          .map((p) => p.trim())
+          .filter((p) => p && !p.startsWith('==='));
+        if (paras.length === 0) continue;
+
+        const picked = paras.slice(0, 2).join('\n\n');
+        if (picked.length < 20) continue;
+
+        return {
+          summary: truncateCleanly(picked, 380),
+          wikiTitle: page.title,
+        };
+      }
+      return null;
+    } catch (err) {
+      if (err?.name === 'AbortError' && signal?.aborted) {
+        throw err;
+      }
+      console.warn('維基百科備援查詢略過:', err);
+      return null;
+    }
+  };
+
+  // ============================================================================
+  // Chunked Foreign Translation (Explicit sl & Failure Signal)
+  // ============================================================================
+
+  const splitIntoTranslationChunks = (text, maxChunkLen = 500) => {
+    const trimmed = text.trim();
+    if (!trimmed) return [];
+    if (trimmed.length <= maxChunkLen) return [trimmed];
+
+    const chunks = [];
+    const lines = trimmed.split(/\r?\n/);
+    let current = '';
+
+    const pushLine = (line) => {
+      if (!current) {
+        current = line;
+      } else if (current.length + 1 + line.length <= maxChunkLen) {
+        current += `\n${line}`;
+      } else {
+        chunks.push(current);
+        current = line;
+      }
+    };
+
+    for (const line of lines) {
+      if (line.length <= maxChunkLen) {
+        pushLine(line);
+        continue;
+      }
+      // 超長單行依句號切分
+      const sentences = line.match(/[^。！？.!?]+[。！？.!?]*\s*/g) || [line];
+      for (const sentence of sentences) {
+        if (sentence.length <= maxChunkLen) {
+          pushLine(sentence.trimEnd());
+        } else {
+          if (current) {
+            chunks.push(current);
+            current = '';
+          }
+          for (let i = 0; i < sentence.length; i += maxChunkLen) {
+            chunks.push(sentence.slice(i, i + maxChunkLen));
+          }
+        }
+      }
+    }
+
+    if (current) chunks.push(current);
+    return chunks;
+  };
+
+  const translateForeignText = async (text, foreignLang = 'auto', { signal } = {}) => {
+    const chunks = splitIntoTranslationChunks(text, 500);
+    if (chunks.length === 0) return { text: null, ok: false };
+
+    const sl =
+      foreignLang === 'ja'
+        ? 'ja'
+        : foreignLang === 'en'
+          ? 'en'
+          : foreignLang === 'ko'
+            ? 'ko'
+            : 'auto';
+
+    const translatedParts = [];
+
+    try {
+      for (const chunk of chunks) {
+        const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=zh-TW&dt=t&q=${encodeURIComponent(chunk)}`;
+        const res = await fetchWithTimeout(url, { signal }, 5000);
+        if (!res.ok) {
+          return { text: null, ok: false };
+        }
+        const result = await res.json();
+        const translatedChunk = Array.isArray(result?.[0])
+          ? result[0].map((part) => part?.[0]).filter(Boolean).join('')
+          : '';
+        if (!translatedChunk) {
+          return { text: null, ok: false };
+        }
+        translatedParts.push(translatedChunk);
+      }
+
+      return { text: translatedParts.join('\n').trim(), ok: true };
+    } catch (err) {
+      if (err?.name === 'AbortError' && signal?.aborted) {
+        throw err;
+      }
+      console.warn('自動翻譯失敗:', err);
+      return { text: null, ok: false };
+    }
+  };
+
+  /**
+   * 統一三級簡介解析管線：
+   * 1. Bangumi 逐段語系分離 + OpenCC cn->twp
+   * 2. 中文維基百科 zh-tw 故事簡介（嚴格原名/中文名比對，排除續作）
+   * 3. 明確指定 sl 的分段自動翻譯（失敗絕不回傳半轉換日文、不寫入快取）
+   */
+  const resolveSummaryAndOriginal = async (
+    rawSummaryText,
+    { zhTitle = '', originalTitle = '', signal } = {}
+  ) => {
+    const { chinesePart, foreignPart, foreignLang } = splitSummarySegments(rawSummaryText);
+
+    if (chinesePart) {
+      return {
+        summary: toTraditional(chinesePart),
+        originalSummary: foreignPart || null,
+        summarySource: 'bangumi',
+        translationFailed: false,
+      };
+    }
+
+    const wiki = await fetchWikipediaZhTwSummary({ zhTitle, originalTitle, signal });
+    if (wiki && wiki.summary) {
+      return {
+        summary: wiki.summary,
+        originalSummary: foreignPart || null,
+        summarySource: 'wikipedia',
+        translationFailed: false,
+      };
+    }
+
+    if (foreignPart) {
+      const translated = await translateForeignText(foreignPart, foreignLang, { signal });
+      if (translated.ok && translated.text) {
+        return {
+          summary: toTraditional(translated.text),
+          originalSummary: foreignPart,
+          summarySource: 'translated',
+          translationFailed: false,
+        };
+      }
+      return {
+        summary: '暫無法取得中文簡介（可展開查看原文）。',
+        originalSummary: foreignPart,
+        summarySource: 'none',
+        translationFailed: true,
+      };
+    }
+
+    return {
+      summary: '目前暫無簡介資訊。',
+      originalSummary: null,
+      summarySource: 'none',
+      translationFailed: false,
+    };
+  };
+
+  // ============================================================================
+  // Safe localStorage Cache (v8, 7-day TTL & Legacy Cleanup)
+  // ============================================================================
+
+  const isValidCacheId = (id) =>
+    id !== null && id !== undefined && id !== '' && String(id) !== 'null';
+
+  const cleanupCorruptCache = () => {
+    try {
+      localStorage.removeItem(`${CACHE_PREFIX}null`);
+      localStorage.removeItem(`${CACHE_PREFIX}undefined`);
+
+      const keysToRemove = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+        if (LEGACY_CACHE_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach((key) => localStorage.removeItem(key));
+    } catch {
+      // ignore storage access issues
+    }
+  };
+
+  const getCachedSubject = (id) => {
+    if (!isValidCacheId(id)) return null;
+    try {
+      const key = `${CACHE_PREFIX}${id}`;
+      const raw = localStorage.getItem(key);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') {
+        localStorage.removeItem(key);
+        return null;
+      }
+      if (parsed._cachedAt && Date.now() - parsed._cachedAt > CACHE_TTL_MS) {
+        localStorage.removeItem(key);
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  };
+
+  const evictOldestCacheEntries = () => {
+    const entries = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(CACHE_PREFIX)) continue;
+      let cachedAt = 0;
+      try {
+        const parsed = JSON.parse(localStorage.getItem(key));
+        cachedAt = Number(parsed?._cachedAt) || 0;
+      } catch {
+        cachedAt = 0;
+      }
+      entries.push({ key, cachedAt });
+    }
+
+    entries.sort((a, b) => a.cachedAt - b.cachedAt);
+    const removeCount = Math.min(entries.length, Math.max(10, Math.ceil(entries.length * 0.3)));
+    for (let i = 0; i < removeCount; i++) {
+      localStorage.removeItem(entries[i].key);
+    }
+    return removeCount;
+  };
+
+  const setCachedSubject = (id, data) => {
+    if (!isValidCacheId(id) || !data) return false;
+    const key = `${CACHE_PREFIX}${id}`;
+    const payload = JSON.stringify({ ...data, _cachedAt: Date.now() });
+
+    try {
+      localStorage.setItem(key, payload);
+      return true;
+    } catch {
+      try {
+        const removed = evictOldestCacheEntries();
+        if (removed > 0) {
+          localStorage.setItem(key, payload);
+          return true;
+        }
+      } catch {
+        // ignore if still failing (e.g., private browsing quota)
+      }
+      return false;
+    }
+  };
+
+  // ============================================================================
+  // IndexedDB Database Cache (SWR Support with Safe Fallback)
+  // ============================================================================
+
+  const openAnimeDB = () =>
+    new Promise((resolve) => {
+      if (typeof indexedDB === 'undefined') {
+        resolve(null);
+        return;
+      }
+
+      let settled = false;
+      const done = (val) => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
+
+      const timer = setTimeout(() => done(null), 2500);
+
+      try {
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(DB_STORE)) {
+            db.createObjectStore(DB_STORE);
+          }
+        };
+        req.onsuccess = () => {
+          clearTimeout(timer);
+          done(req.result);
+        };
+        req.onerror = () => {
+          clearTimeout(timer);
+          done(null);
+        };
+        req.onblocked = () => {
+          clearTimeout(timer);
+          done(null);
+        };
+      } catch {
+        clearTimeout(timer);
+        done(null);
+      }
+    });
+
+  const getCachedDatabase = async () => {
+    const db = await openAnimeDB();
+    if (!db) return null;
+
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        try { db.close(); } catch { /* ignore */ }
+        resolve(null);
+      }, 2500);
+
+      try {
+        const tx = db.transaction(DB_STORE, 'readonly');
+        const store = tx.objectStore(DB_STORE);
+        const req = store.get(DB_KEY);
+        req.onsuccess = () => {
+          clearTimeout(timer);
+          try { db.close(); } catch { /* ignore */ }
+          const val = req.result;
+          if (val && Array.isArray(val.items) && val.items.length > 0) {
+            resolve(val);
+          } else {
+            resolve(null);
+          }
+        };
+        req.onerror = () => {
+          clearTimeout(timer);
+          try { db.close(); } catch { /* ignore */ }
+          resolve(null);
+        };
+      } catch {
+        clearTimeout(timer);
+        try { db.close(); } catch { /* ignore */ }
+        resolve(null);
+      }
+    });
+  };
+
+  const setCachedDatabase = async (payload) => {
+    if (!payload || !Array.isArray(payload.items)) return false;
+    const db = await openAnimeDB();
+    if (!db) return false;
+
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        try { db.close(); } catch { /* ignore */ }
+        resolve(false);
+      }, 2500);
+
+      try {
+        const tx = db.transaction(DB_STORE, 'readwrite');
+        const store = tx.objectStore(DB_STORE);
+        const record = {
+          items: payload.items,
+          siteMeta: payload.siteMeta ?? {},
+          savedAt: Date.now(),
+        };
+        const req = store.put(record, DB_KEY);
+        req.onsuccess = () => {
+          clearTimeout(timer);
+          try { db.close(); } catch { /* ignore */ }
+          resolve(true);
+        };
+        req.onerror = () => {
+          clearTimeout(timer);
+          try { db.close(); } catch { /* ignore */ }
+          resolve(false);
+        };
+      } catch {
+        clearTimeout(timer);
+        try { db.close(); } catch { /* ignore */ }
+        resolve(false);
+      }
+    });
+  };
+
+  // ============================================================================
+  // URL, Streaming Links, Date & Data Normalization Helpers
+  // ============================================================================
+
+  const sanitizeExternalUrl = (url) => {
+    if (!url || typeof url !== 'string') return null;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.href;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  const buildStreamingLinks = (sites, siteMeta = {}) => {
+    if (!Array.isArray(sites) || sites.length === 0) return [];
+    const seen = new Set();
+    const links = [];
+
+    for (const siteEntry of sites) {
+      const label = ALLOWED_SITES[siteEntry?.site];
+      if (!label || seen.has(siteEntry.site)) continue;
+
+      let rawUrl = siteEntry.url;
+      if (!rawUrl && siteMeta[siteEntry.site]?.urlTemplate) {
+        rawUrl = siteMeta[siteEntry.site].urlTemplate
+          .replaceAll('{{id}}', siteEntry.id)
+          .replaceAll('{id}', siteEntry.id);
+      }
+      rawUrl ??= `https://bangumi.tv/subject/${siteEntry.id}`;
+
+      const safeUrl = sanitizeExternalUrl(rawUrl);
+      if (!safeUrl) continue;
+
+      seen.add(siteEntry.site);
+      links.push({ site: siteEntry.site, label, url: safeUrl });
+    }
+
+    return links;
+  };
+
+  const getCurrentYearAndQuarter = () => {
+    const now = new Date();
+    return {
+      year: now.getFullYear(),
+      month: Math.floor(now.getMonth() / 3) * 3 + 1,
+    };
+  };
+
+  const parseBeginDate = (beginStr) => {
+    if (!beginStr || typeof beginStr !== 'string') return null;
+
+    const dateOnlyMatch = beginStr.match(/^(\d{4})-(\d{2})(?:-(\d{2}))?$/);
+    if (dateOnlyMatch) {
+      return {
+        year: Number(dateOnlyMatch[1]),
+        month: Number(dateOnlyMatch[2]),
+      };
+    }
+
+    const date = new Date(beginStr);
+    if (Number.isNaN(date.getTime())) {
+      const fallbackMatch = beginStr.match(/^(\d{4})-(\d{2})/);
+      return fallbackMatch
+        ? { year: Number(fallbackMatch[1]), month: Number(fallbackMatch[2]) }
+        : null;
+    }
+
+    return { year: date.getFullYear(), month: date.getMonth() + 1 };
+  };
+
+  const enrichAnimeItem = (item) => {
+    const dateInfo = parseBeginDate(item.begin);
+    const ts = item.begin ? Date.parse(item.begin) : Number.NaN;
+    return {
+      ...item,
+      _year: dateInfo?.year ?? null,
+      _month: dateInfo?.month ?? null,
+      _ts: Number.isNaN(ts) ? Number.MAX_SAFE_INTEGER : ts,
+      _dateStr: item.begin ? item.begin.slice(0, 10) : '不詳',
+    };
+  };
+
+  const getChineseTitle = (item) => {
+    const hantTitle = item.titleTranslate?.['zh-Hant']?.[0];
+    const hansTitle = item.titleTranslate?.['zh-Hans']?.[0];
+    const title = hantTitle ?? hansTitle ?? item.title ?? '未命名動畫';
+    return toTraditional(title);
+  };
+
+  const extractStaffFromInfobox = (infobox) => {
+    if (!Array.isArray(infobox)) return [];
+    const result = [];
+    const seen = new Set();
+
+    for (const entry of infobox) {
+      const label = STAFF_KEY_MAP[entry?.key];
+      if (!label || seen.has(label)) continue;
+      const rawVal = Array.isArray(entry.value)
+        ? entry.value.map((v) => v?.v).filter(Boolean).join('、')
+        : String(entry.value ?? '');
+      const trimmed = rawVal.trim();
+      if (trimmed) {
+        seen.add(label);
+        result.push({ label, value: toTraditional(trimmed) });
+      }
+    }
+
+    return result;
+  };
+
+  const extractTopTags = (tags, limit = 8) => {
+    if (!Array.isArray(tags) || tags.length === 0) return [];
+    return [...tags]
+      .filter((t) => t && typeof t.name === 'string' && t.name.trim())
+      .sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0))
+      .slice(0, limit)
+      .map((t) => toTraditional(t.name.trim()));
+  };
+
+  /**
+   * 統一格式化 Bangumi API 回傳的條目資料（含高畫質海報、評分人數、排名、標籤、製作陣容）
+   */
+  const normalizeSubjectData = (details, fallbackDate = '') => {
+    const rawSummary = typeof details?.summary === 'string' ? details.summary.trim() : '';
+    const { chinesePart, foreignPart } = splitSummarySegments(rawSummary);
+    const hasChinese = Boolean(chinesePart);
+    const score =
+      typeof details?.rating?.score === 'number' && details.rating.score > 0
+        ? details.rating.score
+        : null;
+
+    return {
+      title: toTraditional(details?.name_cn || details?.name || ''),
+      summary: hasChinese ? toTraditional(chinesePart) : '',
+      originalSummary: foreignPart || null,
+      summarySource: hasChinese ? 'bangumi' : 'none',
+      rawSummary,
+      needsTranslation: !hasChinese,
+      image:
+        details?.images?.common ??
+        details?.images?.medium ??
+        details?.images?.large ??
+        PLACEHOLDER_IMAGE,
+      largeImage:
+        details?.images?.large ??
+        details?.images?.common ??
+        details?.images?.medium ??
+        PLACEHOLDER_IMAGE,
+      rating: score,
+      ratingCount: Number(details?.rating?.total) || 0,
+      rank: Number(details?.rating?.rank) || null,
+      eps: details?.total_episodes ?? details?.eps ?? '不詳',
+      date: details?.date ?? fallbackDate,
+      platform: details?.platform ? toTraditional(details.platform) : 'TV 動畫',
+      tags: extractTopTags(details?.tags, 8),
+      staff: extractStaffFromInfobox(details?.infobox),
+    };
+  };
 
   window.NaniAnime = window.NaniAnime || {};
   window.NaniAnime.utils = {
     PLACEHOLDER_IMAGE,
     SEASON_LIST,
     SEASON_NAMES,
+    ALLOWED_SITES,
     initOpenCC,
+    isOpenCCReady,
     toTraditional,
     hasJapaneseKana,
     isNonChineseText,
+    classifyParagraph,
+    splitSummarySegments,
     needsSummaryTranslation,
     fetchWithTimeout,
-    translateJapaneseToChinese,
-    parseSummaryAndOriginal,
+    fetchWikipediaZhTwSummary,
+    translateForeignText,
+    resolveSummaryAndOriginal,
     cleanupCorruptCache,
     getCachedSubject,
     setCachedSubject,
+    getCachedDatabase,
+    setCachedDatabase,
     sanitizeExternalUrl,
+    buildStreamingLinks,
     getCurrentYearAndQuarter,
     parseBeginDate,
     enrichAnimeItem,
