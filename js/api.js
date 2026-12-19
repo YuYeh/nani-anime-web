@@ -1,186 +1,310 @@
-// 狀態變數與資料庫
-let rawAnimeList = [];
-let siteMeta = {};
+(() => {
+  'use strict';
 
-// 非同步佇列系統（限制對 Bangumi API 的調用頻率）
-const apiQueue = [];
-let isProcessingQueue = false;
+  const {
+    enrichAnimeItem,
+    fetchWithTimeout,
+    getCachedSubject,
+    normalizeSubjectData,
+    parseSummaryAndOriginal,
+    setCachedSubject,
+    toTraditional,
+  } = window.NaniAnime.utils;
 
-/**
- * 載入 bangumi-data 資料庫
- */
-const loadDatabase = async () => {
-  try {
-    statusMessage.textContent = '正在載入最新版動畫資料庫...';
-    const response = await fetch('https://cdn.jsdelivr.net/npm/bangumi-data@0.3/dist/data.json');
-    if (!response.ok) throw new Error('CDN 伺服器無回應');
-    const data = await response.json();
-    rawAnimeList = data.items ?? [];
-    siteMeta = data.siteMeta ?? {};
-    statusMessage.textContent = '資料庫載入完成！';
+  const BANGUMI_DATA_URLS = [
+    'https://cdn.jsdelivr.net/npm/bangumi-data@0.3/dist/data.json',
+    'https://unpkg.com/bangumi-data@0.3/dist/data.json',
+  ];
 
-    rebuildYearSelect();
-    updateMonthStatuses();
-    renderBrowseResults();
-  } catch (error) {
-    console.error('載入失敗:', error);
-    statusMessage.textContent = `載入失敗：${error.message}，請重新整理頁面。`;
-  }
-};
+  const BGM_API_BASE = 'https://api.bgm.tv/v0';
 
-/**
- * 將條目抓取需求推入 Queue，若有快取直接觸發 callback
- */
-const queueFetchSubjectDetails = (id, callback) => {
-  const cached = localStorage.getItem(`bgm_v7_subject_${id}`);
-  if (cached) {
-    callback(JSON.parse(cached));
-    return;
-  }
-  apiQueue.push({ id, callback });
-  processApiQueue();
-};
+  // 並行抓取數量（一次同時抓多筆，讓畫面快速一次到位）
+  const MAX_CONCURRENT_REQUESTS = 5;
+  const REQUEST_GAP_MS = 40;
 
-/**
- * 處理非同步 API 佇列，固定 200ms 間隔防破防
- */
-const processApiQueue = async () => {
-  if (isProcessingQueue || apiQueue.length === 0) return;
-  isProcessingQueue = true;
+  // ============================================================================
+  // Database Loading (with dual CDN fallback)
+  // ============================================================================
 
-  const { id, callback } = apiQueue.shift();
+  /**
+   * 載入 bangumi-data 資料庫並預先解析日期索引
+   */
+  const fetchAnimeDatabase = async ({ signal } = {}) => {
+    let lastError = null;
 
-  try {
-    const cached = localStorage.getItem(`bgm_v7_subject_${id}`);
-    if (cached) {
-      callback(JSON.parse(cached));
-      isProcessingQueue = false;
-      setTimeout(processApiQueue, 30);
-      return;
+    for (const url of BANGUMI_DATA_URLS) {
+      try {
+        const response = await fetchWithTimeout(url, { signal }, 15000);
+        if (!response.ok) {
+          throw new Error(`CDN 回應異常 (HTTP ${response.status})`);
+        }
+        const data = await response.json();
+        const rawItems = Array.isArray(data.items) ? data.items : [];
+        return {
+          items: rawItems.map(enrichAnimeItem),
+          siteMeta: data.siteMeta ?? {},
+        };
+      } catch (err) {
+        if (err?.name === 'AbortError' && signal?.aborted) {
+          throw err;
+        }
+        lastError = err;
+        console.warn(`載入資料庫失敗 (${url}):`, err);
+      }
     }
 
-    const res = await fetch(`https://api.bgm.tv/v0/subjects/${id}`);
-    if (!res.ok) throw new Error('API 回傳錯誤');
-    const details = await res.json();
-    const data = normalizeSubjectData(details);
+    throw lastError ?? new Error('無法載入動畫資料庫');
+  };
 
-    data.summary = await parseSummaryAndOriginal(data.rawSummary);
+  // ============================================================================
+  // Parallel Priority Prefetch Queue
+  // ============================================================================
 
-    localStorage.setItem(`bgm_v7_subject_${id}`, JSON.stringify(data));
-    callback(data);
-  } catch (err) {
-    console.warn(`無法取得條目 ID ${id}:`, err);
-    callback(null);
-  }
+  const apiQueue = [];
+  let activeWorkers = 0;
+  let queueGeneration = 0;
 
-  setTimeout(() => {
-    isProcessingQueue = false;
-    processApiQueue();
-  }, 200);
-};
+  const isTaskActive = (task) => !task.cancelled && task.generation === queueGeneration;
 
-/**
- * 清空當前待處理的 API 佇列
- */
-const clearApiQueue = () => {
-  apiQueue.length = 0;
-};
+  const translateInBackground = async (task, baseData) => {
+    try {
+      const translatedSummary = await parseSummaryAndOriginal(baseData.rawSummary);
+      const completed = {
+        ...baseData,
+        summary: translatedSummary,
+        needsTranslation: false,
+      };
+      setCachedSubject(task.id, completed);
+      if (isTaskActive(task)) {
+        task.callback(completed);
+      }
+    } catch (err) {
+      console.warn(`條目 ID ${task.id} 背景翻譯略過:`, err);
+    }
+  };
 
-/**
- * 即時抓取特定 ID 詳情（用於 Modal 打開時）
- */
-const fetchSubjectDetailsLive = async (id, fallbackDate) => {
-  try {
-    const res = await fetch(`https://api.bgm.tv/v0/subjects/${id}`);
-    if (!res.ok) throw new Error();
+  const fetchSubjectJson = async (id) => {
+    const res = await fetchWithTimeout(`${BGM_API_BASE}/subjects/${id}`, {}, 8000);
+    if (res.status === 429) {
+      // 遇限流時短暫退避後重試一次
+      await new Promise((r) => setTimeout(r, 600));
+      const retryRes = await fetchWithTimeout(`${BGM_API_BASE}/subjects/${id}`, {}, 8000);
+      if (!retryRes.ok) throw new Error(`API 回傳錯誤 (HTTP ${retryRes.status})`);
+      return retryRes.json();
+    }
+    if (!res.ok) throw new Error(`API 回傳錯誤 (HTTP ${res.status})`);
+    return res.json();
+  };
+
+  const runNextWorker = () => {
+    while (activeWorkers < MAX_CONCURRENT_REQUESTS && apiQueue.length > 0) {
+      const task = apiQueue.shift();
+      if (!isTaskActive(task)) continue;
+
+      activeWorkers += 1;
+      processTask(task);
+    }
+  };
+
+  const processTask = async (task) => {
+    try {
+      const cached = getCachedSubject(task.id);
+      if (cached && !cached.needsTranslation) {
+        if (isTaskActive(task)) {
+          task.callback(cached);
+        }
+        return;
+      }
+
+      if (task.existingData) {
+        // 搜尋結果僅需補充翻譯，不重複請求 Bangumi API
+        await translateInBackground(task, task.existingData);
+        return;
+      }
+
+      const details = await fetchSubjectJson(task.id);
+      const data = normalizeSubjectData(details);
+
+      // 立即回傳海報、標題與既有文字，不讓翻譯請求卡住海報顯示
+      if (!data.needsTranslation) {
+        setCachedSubject(task.id, data);
+        if (isTaskActive(task)) {
+          task.callback(data);
+        }
+      } else {
+        if (isTaskActive(task)) {
+          task.callback(data);
+        }
+        // 外語簡介在背景非同步翻譯完成後更新文字與快取
+        translateInBackground(task, data);
+      }
+    } catch (err) {
+      console.warn(`無法取得條目 ID ${task.id}:`, err);
+      if (isTaskActive(task)) {
+        task.callback(null);
+      }
+    } finally {
+      setTimeout(() => {
+        activeWorkers = Math.max(0, activeWorkers - 1);
+        runNextWorker();
+      }, REQUEST_GAP_MS);
+    }
+  };
+
+  /**
+   * 將條目抓取或背景翻譯需求推入佇列，回傳 task token 供優先插隊或取消用
+   * 若已有完整快取則直接同步觸發 callback 並回傳 null
+   */
+  const queueFetchSubjectDetails = (id, callback, { existingData = null, highPriority = false } = {}) => {
+    if (!id) {
+      callback(null);
+      return null;
+    }
+
+    const cached = getCachedSubject(id);
+    if (cached && !cached.needsTranslation) {
+      callback(cached);
+      return null;
+    }
+
+    const task = {
+      id,
+      callback,
+      existingData,
+      generation: queueGeneration,
+      cancelled: false,
+    };
+
+    if (highPriority) {
+      apiQueue.unshift(task);
+    } else {
+      apiQueue.push(task);
+    }
+    runNextWorker();
+    return task;
+  };
+
+  /**
+   * 將仍在佇列中的任務提升至最優先（例如使用者快速捲動到該卡片時）
+   */
+  const prioritizeSubjectDetails = (task) => {
+    if (!task || !isTaskActive(task)) return;
+    const idx = apiQueue.indexOf(task);
+    if (idx > 0) {
+      apiQueue.splice(idx, 1);
+      apiQueue.unshift(task);
+    }
+  };
+
+  /**
+   * 將尚未執行的任務移出佇列
+   */
+  const unqueueSubjectDetails = (task) => {
+    if (!task) return;
+    task.cancelled = true;
+    const idx = apiQueue.indexOf(task);
+    if (idx !== -1) {
+      apiQueue.splice(idx, 1);
+    }
+  };
+
+  /**
+   * 清空當前待處理佇列，並遞增代次以忽略過期的 in-flight callback
+   */
+  const clearApiQueue = () => {
+    queueGeneration += 1;
+    apiQueue.length = 0;
+  };
+
+  // ============================================================================
+  // Direct Subject Detail & Search Requests
+  // ============================================================================
+
+  /**
+   * 即時抓取特定條目詳情（用於開啟 Modal 時），支援 AbortSignal 防止競態覆蓋
+   */
+  const fetchSubjectDetailsLive = async (id, fallbackDate = '', { signal } = {}) => {
+    const res = await fetchWithTimeout(`${BGM_API_BASE}/subjects/${id}`, { signal }, 10000);
+    if (!res.ok) {
+      throw new Error(`API 回傳錯誤 (HTTP ${res.status})`);
+    }
     const details = await res.json();
     const data = normalizeSubjectData(details, fallbackDate);
+    data.summary = await parseSummaryAndOriginal(data.rawSummary, { signal });
+    data.needsTranslation = false;
+    setCachedSubject(id, data);
+    return data;
+  };
 
-    data.summary = await parseSummaryAndOriginal(data.rawSummary);
-
-    localStorage.setItem(`bgm_v7_subject_${id}`, JSON.stringify(data));
-
-    modalImg.src = data.image;
-    modalDate.textContent = data.date;
-    modalRating.textContent = `${data.rating} ★`;
-    modalEps.textContent = data.eps;
-    modalType.textContent = toTraditional(data.platform);
-    modalSummary.textContent = data.summary;
-  } catch (err) {
-    modalSummary.textContent = '無法取得詳細資訊。';
-  }
-};
-
-/**
- * 使用最新官方 Bangumi OpenAPI v0 高效搜尋接口
- */
-const searchAnime = async () => {
-  const keyword = searchInput.value.trim();
-  if (!keyword) {
-    statusMessage.textContent = '請先輸入動畫關鍵字！';
-    return;
-  }
-
-  clearApiQueue();
-  statusMessage.textContent = '搜尋中...';
-  animeGrid.innerHTML = '';
-
-  try {
-    const res = await fetch('https://api.bgm.tv/v0/search/subjects?limit=50', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
+  /**
+   * 呼叫 Bangumi OpenAPI v0 搜尋動畫，立即回傳未阻塞的結果清單
+   * （外語簡介由背景非同步翻譯）
+   */
+  const searchAnimeSubjects = async (keyword, { signal } = {}) => {
+    const res = await fetchWithTimeout(
+      `${BGM_API_BASE}/search/subjects?limit=50`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          keyword,
+          sort: 'match',
+          filter: {
+            type: [2], // 2 代表動畫 (Anime)
+          },
+        }),
+        signal,
       },
-      body: JSON.stringify({
-        keyword: keyword,
-        sort: 'match',
-        filter: {
-          type: [2] // 2 代表動畫 (Anime)
-        }
-      })
-    });
+      12000
+    );
 
     if (!res.ok) {
       throw new Error('API 請求失敗，可能搜尋過於頻繁，請稍後再試。');
     }
 
     const result = await res.json();
-    const list = result.data ?? [];
+    const list = Array.isArray(result.data) ? result.data : [];
 
-    if (list.length === 0) {
-      statusMessage.textContent = '找不到符合的動畫。';
-      return;
-    }
+    return list.map((rawItem) => {
+      const traditionalTitle = toTraditional(rawItem.name_cn || rawItem.name || '');
+      const begin = rawItem.date ?? '';
 
-    statusMessage.textContent = `找到 ${list.length} 筆搜尋結果：`;
-
-    for (const item of list) {
-      const traditionalTitle = toTraditional(item.name_cn || item.name);
-
-      const convertedItem = {
-        title: item.name,
+      const item = enrichAnimeItem({
+        title: rawItem.name ?? traditionalTitle,
         titleTranslate: {
-          'zh-Hant': [traditionalTitle]
+          'zh-Hant': [traditionalTitle],
         },
-        begin: item.date ?? '',
-        sites: [
-          { site: 'bangumi', id: item.id.toString() }
-        ]
-      };
+        begin,
+        sites: [{ site: 'bangumi', id: String(rawItem.id) }],
+      });
 
-      const previewDetails = normalizeSubjectData(item, item.date ?? '');
+      const previewDetails = normalizeSubjectData(rawItem, begin);
       previewDetails.title = traditionalTitle;
 
-      previewDetails.summary = await parseSummaryAndOriginal(previewDetails.rawSummary);
+      // 若快取中已有翻譯完成的完整資料，直接沿用
+      const cached = getCachedSubject(rawItem.id);
+      if (cached && !cached.needsTranslation) {
+        return { item, previewDetails: cached };
+      }
 
-      localStorage.setItem(`bgm_v7_subject_${item.id}`, JSON.stringify(previewDetails));
+      if (!previewDetails.needsTranslation) {
+        setCachedSubject(rawItem.id, previewDetails);
+      }
 
-      const card = createAnimeCard(convertedItem);
-      animeGrid.appendChild(card);
-    }
+      return { item, previewDetails };
+    });
+  };
 
-  } catch (error) {
-    console.error('搜尋失敗:', error);
-    statusMessage.textContent = `錯誤: ${error.message}`;
-  }
-};
+  window.NaniAnime = window.NaniAnime || {};
+  window.NaniAnime.api = {
+    fetchAnimeDatabase,
+    queueFetchSubjectDetails,
+    prioritizeSubjectDetails,
+    unqueueSubjectDetails,
+    clearApiQueue,
+    fetchSubjectDetailsLive,
+    searchAnimeSubjects,
+  };
+})();

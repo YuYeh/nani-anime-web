@@ -1,63 +1,130 @@
-// 事件監聽與切換 Tabs
-tabBrowseBtn.addEventListener('click', () => {
-  if (currentMode === 'browse') return;
-  currentMode = 'browse';
-  tabBrowseBtn.classList.add('active');
-  tabSearchBtn.classList.remove('active');
-  paneBrowse.classList.add('active');
-  paneSearch.classList.remove('active');
-  statusMessage.textContent = '';
-  updateMonthStatuses();
-  renderBrowseResults();
-});
+(() => {
+  'use strict';
 
-tabSearchBtn.addEventListener('click', () => {
-  if (currentMode === 'search') return;
-  currentMode = 'search';
-  tabSearchBtn.classList.add('active');
-  tabBrowseBtn.classList.remove('active');
-  paneSearch.classList.add('active');
-  paneBrowse.classList.remove('active');
-  statusMessage.textContent = '在上方搜尋欄輸入名稱進行搜尋。';
-  clearApiQueue();
-  animeGrid.innerHTML = '';
-});
+  const { clearApiQueue, fetchAnimeDatabase, searchAnimeSubjects } = window.NaniAnime.api;
+  const {
+    clearGrid,
+    closeDetailModal,
+    dom,
+    getCurrentMode,
+    goToCurrentSeason,
+    handleYearChange,
+    initUI,
+    isModalOpen,
+    renderSearchResults,
+    setAnimeDatabase,
+    setStatusMessage,
+    stepSeason,
+    switchMode,
+  } = window.NaniAnime.ui;
+  const { initOpenCC } = window.NaniAnime.utils;
 
-yearSelect.addEventListener('change', (e) => {
-  currentYear = Number(e.target.value);
-  updateMonthStatuses();
+let searchAbortController = null;
 
-  const activeBtn = document.querySelector('.month-btn.active');
-  if (activeBtn?.classList.contains('disabled')) {
-    const firstAvailableBtn = document.querySelector('.month-btn:not(.disabled)');
-    if (firstAvailableBtn) {
-      document.querySelectorAll('.month-btn').forEach(b => b.classList.remove('active'));
-      firstAvailableBtn.classList.add('active');
-      currentMonth = Number(firstAvailableBtn.dataset.month);
-    }
+const cancelOngoingSearch = () => {
+  if (searchAbortController) {
+    searchAbortController.abort();
+    searchAbortController = null;
+  }
+};
+
+const handleSearch = async () => {
+  const keyword = dom.searchInput.value.trim();
+  if (!keyword) {
+    setStatusMessage('請先輸入動畫關鍵字！');
+    dom.searchInput.focus();
+    return;
   }
 
-  renderBrowseResults();
-});
+  cancelOngoingSearch();
+  clearApiQueue();
+  clearGrid();
 
-searchBtn.addEventListener('click', searchAnime);
-searchInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') searchAnime();
-});
+  const controller = new AbortController();
+  searchAbortController = controller;
+  setStatusMessage('搜尋中...');
+  dom.searchBtn.disabled = true;
 
-closeModal.addEventListener('click', () => {
-  modal.classList.remove('active');
-});
-modal.addEventListener('click', (e) => {
-  if (e.target === modal) modal.classList.remove('active');
-});
+  try {
+    const results = await searchAnimeSubjects(keyword, { signal: controller.signal });
+    if (controller.signal.aborted || getCurrentMode() !== 'search') return;
+    renderSearchResults(keyword, results);
+  } catch (err) {
+    if (controller.signal.aborted) return;
+    console.error('搜尋失敗:', err);
+    setStatusMessage(`錯誤：${err.message}`);
+  } finally {
+    if (searchAbortController === controller) {
+      searchAbortController = null;
+      dom.searchBtn.disabled = false;
+    }
+  }
+};
 
-// 啟動主流程
-try {
-  initYearSelect();
-  initMonthTabs();
-  loadDatabase();
-} catch (err) {
-  console.error('啟動錯誤:', err);
-  document.getElementById('statusMessage').textContent = `啟動錯誤：${err.message}`;
-}
+const bindEvents = () => {
+  // 主導覽頁籤
+  dom.tabBrowseBtn.addEventListener('click', () => {
+    cancelOngoingSearch();
+    dom.searchBtn.disabled = false;
+    switchMode('browse');
+  });
+
+  dom.tabSearchBtn.addEventListener('click', () => {
+    switchMode('search');
+  });
+
+  // 年份與季度切換（頂部與底部）
+  dom.yearSelect.addEventListener('change', (e) => {
+    handleYearChange(e.target.value);
+  });
+
+  dom.prevSeasonBtn.addEventListener('click', () => stepSeason(-1));
+  dom.nextSeasonBtn.addEventListener('click', () => stepSeason(1));
+  dom.currentSeasonBtn.addEventListener('click', () => goToCurrentSeason());
+
+  dom.bottomPrevSeasonBtn.addEventListener('click', () => stepSeason(-1, { scrollToTop: true }));
+  dom.bottomNextSeasonBtn.addEventListener('click', () => stepSeason(1, { scrollToTop: true }));
+  dom.backToTopBtn.addEventListener('click', () => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  // 搜尋
+  dom.searchBtn.addEventListener('click', handleSearch);
+  dom.searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') handleSearch();
+  });
+
+  // 彈窗關閉與鍵盤支援
+  dom.closeModal.addEventListener('click', closeDetailModal);
+  dom.modal.addEventListener('click', (e) => {
+    if (e.target === dom.modal) closeDetailModal();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && isModalOpen()) {
+      closeDetailModal();
+    }
+  });
+};
+
+const bootstrap = async () => {
+  try {
+    initUI();
+    bindEvents();
+    setStatusMessage('正在載入最新版動畫資料庫...');
+
+    const [, dbResult] = await Promise.allSettled([initOpenCC(), fetchAnimeDatabase()]);
+
+    if (dbResult.status === 'fulfilled') {
+      setAnimeDatabase(dbResult.value);
+    } else {
+      console.error('載入失敗:', dbResult.reason);
+      setStatusMessage(`載入失敗：${dbResult.reason?.message ?? '未知錯誤'}，請重新整理頁面。`);
+    }
+  } catch (err) {
+    console.error('啟動錯誤:', err);
+    setStatusMessage(`啟動錯誤：${err.message}`);
+  }
+};
+
+bootstrap();
+})();

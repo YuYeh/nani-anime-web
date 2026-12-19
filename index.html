@@ -6,17 +6,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Nani Anime - 歷年新番季度分類瀏覽</title>
 
+  <!-- 預先建立外部 CDN 與 API 連線 -->
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="preconnect" href="https://api.bgm.tv" crossorigin>
+
   <!-- CSS 獨立樣式檔 -->
   <link rel="stylesheet" href="css/style.css">
 
-  <!-- 引入 OpenCC 繁簡轉換器 (附帶 unpkg 備用 CDN) -->
-  <script src="https://cdn.jsdelivr.net/npm/opencc-js@1.4.1/dist/umd/full.js"></script>
-  <script>
-    if (typeof OpenCC === 'undefined') {
-      console.warn('jsDelivr 加載 OpenCC 失敗，嘗試 unpkg 備用...');
-      document.write('<script src="https://unpkg.com/opencc-js@1.4.1/dist/umd/full.js"><\/script>');
-    }
-  </script>
+  <!-- OpenCC 繁簡轉換器（延遲載入，備援切換由 js/utils.js 動態處理） -->
+  <script defer src="https://cdn.jsdelivr.net/npm/opencc-js@1.4.1/dist/umd/full.js"></script>
 </head>
 
 <body>
@@ -24,53 +22,61 @@
   <div class="container">
     <header>
       <h1>Nani Anime</h1>
-      <p>1970 ~ 2027 歷年新番季度分類瀏覽（Bangumi API）</p>
+      <p id="headerSubtitle">歷年新番季度分類瀏覽（Bangumi API）</p>
     </header>
 
     <!-- 主導覽頁籤 -->
-    <div class="main-nav">
-      <button class="nav-btn active" id="tabBrowseBtn">📅 按月份瀏覽</button>
-      <button class="nav-btn" id="tabSearchBtn">🔍 關鍵字搜尋</button>
-    </div>
+    <nav class="main-nav" role="tablist" aria-label="瀏覽模式切換">
+      <button type="button" class="nav-btn active" id="tabBrowseBtn" role="tab" aria-selected="true" aria-controls="paneBrowse">📅 按季度瀏覽</button>
+      <button type="button" class="nav-btn" id="tabSearchBtn" role="tab" aria-selected="false" aria-controls="paneSearch">🔍 關鍵字搜尋</button>
+    </nav>
 
-    <!-- 面板 1：按月份瀏覽 -->
-    <div class="tab-content active" id="paneBrowse">
+    <!-- 面板 1：按季度瀏覽 -->
+    <section class="tab-content active" id="paneBrowse" role="tabpanel" aria-labelledby="tabBrowseBtn">
       <div class="browse-controls">
-        <div class="year-select-wrapper">
-          <label for="yearSelect">選擇年份：</label>
-          <select id="yearSelect" class="year-select">
-            <!-- 年份選單將由 JavaScript 動態生成 (1970 ~ 2026) -->
-          </select>
+        <div class="season-nav-bar">
+          <button type="button" class="step-btn" id="prevSeasonBtn">◀ 上一季</button>
+          <div class="year-select-wrapper">
+            <label for="yearSelect">年份：</label>
+            <select id="yearSelect" class="year-select"></select>
+          </div>
+          <button type="button" class="step-btn" id="nextSeasonBtn">下一季 ▶</button>
+          <button type="button" class="step-btn today-btn" id="currentSeasonBtn">本季</button>
         </div>
-        <div class="month-tabs" id="monthTabs">
-          <!-- 12 個月份按鈕 -->
-        </div>
+        <div class="month-tabs" id="monthTabs" role="group" aria-label="選擇季度"></div>
       </div>
-    </div>
+    </section>
 
     <!-- 面板 2：關鍵字搜尋 -->
-    <div class="tab-content" id="paneSearch">
+    <section class="tab-content" id="paneSearch" role="tabpanel" aria-labelledby="tabSearchBtn">
       <div class="search-box-wrapper">
-        <input type="text" id="searchInput" placeholder="輸入想搜尋的動畫名稱..." />
-        <button id="searchBtn">搜尋</button>
+        <input type="text" id="searchInput" placeholder="輸入想搜尋的動畫名稱..." aria-label="動畫搜尋關鍵字" />
+        <button type="button" id="searchBtn">搜尋</button>
       </div>
-    </div>
+    </section>
 
     <!-- 狀態與提示訊息 -->
-    <div class="status-message" id="statusMessage">載入動畫資料庫中...</div>
+    <div class="status-message" id="statusMessage" role="status" aria-live="polite">載入動畫資料庫中...</div>
 
     <!-- 網格列表 -->
     <div class="anime-grid" id="animeGrid"></div>
+
+    <!-- 列表底部快速換季與回頂部導覽 -->
+    <nav class="bottom-season-nav" id="bottomSeasonNav" aria-label="底部季度切換" hidden>
+      <button type="button" class="step-btn" id="bottomPrevSeasonBtn">◀ 上一季</button>
+      <button type="button" class="step-btn back-top-btn" id="backToTopBtn">↑ 回到頂部</button>
+      <button type="button" class="step-btn" id="bottomNextSeasonBtn">下一季 ▶</button>
+    </nav>
   </div>
 
   <!-- 詳細資訊彈窗 -->
-  <div class="modal" id="detailModal">
+  <div class="modal" id="detailModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-hidden="true">
     <div class="modal-content">
-      <button class="close-btn" id="closeModal">&times;</button>
+      <button type="button" class="close-btn" id="closeModal" aria-label="關閉詳細資訊">&times;</button>
       <div class="modal-body">
         <div class="modal-body-top">
           <div class="modal-poster">
-            <img id="modalImg" src="" alt="Poster">
+            <img id="modalImg" alt="動畫海報">
           </div>
           <div class="modal-info">
             <h2 class="modal-title" id="modalTitle">載入中...</h2>
@@ -91,11 +97,11 @@
     </div>
   </div>
 
-  <!-- JavaScript 模組依序引入 -->
-  <script src="js/utils.js"></script>
-  <script src="js/ui.js"></script>
-  <script src="js/api.js"></script>
-  <script src="js/app.js"></script>
+  <!-- 模組腳本依序延遲載入（支援直接雙擊本機 HTML 與 GitHub Pages） -->
+  <script defer src="js/utils.js"></script>
+  <script defer src="js/api.js"></script>
+  <script defer src="js/ui.js"></script>
+  <script defer src="js/app.js"></script>
 </body>
 
 </html>
