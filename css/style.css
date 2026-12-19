@@ -2,11 +2,15 @@
    1. Design Tokens & Base Reset
    ========================================================================== */
 :root {
-  /* Color Palette */
+  /* Color Palette (Dark Default) */
   --bg-color: #0d0e12;
+  --surface-elevated: #14151f;
+  --surface-input: #1e1f29;
   --card-bg: rgba(255, 255, 255, 0.045);
   --card-border: rgba(255, 255, 255, 0.08);
+  --control-bg: rgba(255, 255, 255, 0.025);
   --text-main: #f3f4f6;
+  --text-body: #d1d5db;
   --text-muted: #9ca3af;
   --accent: #a855f7;
   --accent-grad: linear-gradient(135deg, #a855f7, #6366f1);
@@ -17,6 +21,22 @@
   --radius-md: 12px;
   --radius-lg: 16px;
   --radius-pill: 50px;
+}
+
+:root[data-theme="light"] {
+  --bg-color: #f4f5f9;
+  --surface-elevated: #ffffff;
+  --surface-input: #ffffff;
+  --card-bg: #ffffff;
+  --card-border: rgba(15, 23, 42, 0.1);
+  --control-bg: rgba(255, 255, 255, 0.85);
+  --text-main: #111827;
+  --text-body: #374151;
+  --text-muted: #6b7280;
+  --accent: #7c3aed;
+  --accent-grad: linear-gradient(135deg, #7c3aed, #4f46e5);
+  --watched-green: #059669;
+  --plan-amber: #d97706;
 }
 
 * {
@@ -65,6 +85,7 @@ body {
 }
 
 header {
+  position: relative;
   margin-bottom: 2rem;
   text-align: center;
 
@@ -80,6 +101,36 @@ header {
 
   & p {
     color: var(--text-muted);
+  }
+}
+
+.header-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.icon-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--card-border);
+  border-radius: 50%;
+  background: var(--card-bg);
+  color: var(--text-main);
+  font-size: 1.05rem;
+  cursor: pointer;
+  transition: transform 0.18s ease, border-color 0.2s ease, background 0.2s ease;
+
+  &:hover {
+    transform: translateY(-1px);
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, var(--card-bg));
   }
 }
 
@@ -1654,6 +1705,272 @@ header {
     background: rgba(251, 191, 36, 0.15);
     color: #fcd34d;
   }
+
+  &.source-tmdb {
+    background: rgba(16, 185, 129, 0.16);
+    color: #34d399;
+  }
+}
+
+/* Weekday Schedule View & Settings Modal */
+.mobile-only-btn {
+  display: none;
+}
+
+.weekday-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.45rem;
+  padding-top: 0.65rem;
+  border-top: 1px dashed rgba(255, 255, 255, 0.08);
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.weekday-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.today-dot {
+  padding: 0.06rem 0.38rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.anime-grid.weekly-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 2.25rem;
+}
+
+.weekday-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.weekday-header {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding-bottom: 0.55rem;
+  border-bottom: 2px solid color-mix(in srgb, var(--accent) 24%, transparent);
+  font-size: 1.18rem;
+  font-weight: 800;
+  color: var(--text-main);
+
+  &.is-today {
+    border-bottom-color: var(--accent);
+  }
+}
+
+.weekday-count {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.weekday-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+  gap: 1.5rem;
+}
+
+.settings-modal-content {
+  max-width: 520px;
+  height: auto;
+  max-height: 86vh;
+}
+
+.settings-modal-title {
+  font-size: 1.2rem;
+  font-weight: 800;
+}
+
+.settings-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+  padding: 1.25rem 1.5rem 1.6rem;
+}
+
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.settings-label {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.settings-input {
+  width: 100%;
+  padding: 0.65rem 0.9rem;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  background: var(--surface-input);
+  color: var(--text-main);
+  font-size: 0.9rem;
+  outline: none;
+
+  &:focus {
+    border-color: var(--accent);
+  }
+}
+
+.settings-hint {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  line-height: 1.55;
+
+  & a {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+}
+
+.settings-checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  color: var(--text-body);
+  font-size: 0.88rem;
+  line-height: 1.45;
+  cursor: pointer;
+
+  & input {
+    margin-top: 0.2rem;
+    accent-color: var(--accent);
+  }
+}
+
+.settings-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--card-border);
+}
+
+/* Light Theme Refinements */
+:root[data-theme="light"] {
+  & .browse-controls,
+  & .bottom-season-nav {
+    background: var(--control-bg);
+    box-shadow: 0 4px 18px rgba(15, 23, 42, 0.05);
+  }
+
+  & .anime-card {
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+  }
+
+  & .year-select,
+  & .control-select,
+  & .quick-filter-input {
+    background: #ffffff;
+    color: var(--text-main);
+  }
+
+  & .modal-content,
+  & .modal-topbar {
+    background: #ffffff;
+  }
+
+  & .modal-summary-content,
+  & .spotlight-summary {
+    color: var(--text-body);
+  }
+
+  & .modal-original {
+    background: rgba(15, 23, 42, 0.03);
+  }
+
+  & .sticky-season-bar,
+  & .floating-top-btn,
+  & .modal-side-arrow,
+  & .toast {
+    background: rgba(255, 255, 255, 0.94);
+    color: var(--text-main);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  }
+
+  & .random-spotlight {
+    background: linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--accent) 8%, #ffffff),
+      #ffffff
+    );
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
+  }
+
+  & .spotlight-badge,
+  & .dice-btn,
+  & .modal-random-btn,
+  & .spotlight-reroll {
+    color: #92400e;
+  }
+
+  & .today-btn,
+  & .filter-pill.active,
+  & .toggle-chip.active,
+  & .modal-link-btn,
+  & .load-more-btn {
+    color: #5b21b6;
+  }
+
+  & .skeleton {
+    background: linear-gradient(
+        90deg,
+        rgba(15, 23, 42, 0.05) 25%,
+        rgba(15, 23, 42, 0.1) 37%,
+        rgba(15, 23, 42, 0.05) 63%
+      )
+      0 0 / 400% 100%;
+  }
+
+  & .image-wrapper,
+  & .modal-poster,
+  & .spotlight-poster {
+    background: #e5e7eb;
+  }
+
+  & .link-badge,
+  & .tag-chip,
+  & .close-btn,
+  & .copy-title-btn,
+  & .modal-nav-btn,
+  & .nav-btn:not(.active),
+  & .month-btn:not(.active),
+  & .step-btn:not(.today-btn),
+  & .order-toggle-btn,
+  & .watch-action-btn:not(.active-plan):not(.active-watched) {
+    background: rgba(15, 23, 42, 0.045);
+    color: var(--text-main);
+  }
+
+  & .source-wikipedia {
+    color: #0369a1;
+  }
+
+  & .source-translated {
+    color: #b45309;
+  }
+
+  & .source-tmdb {
+    color: #047857;
+  }
 }
 
 .modal-summary-content {
@@ -1755,10 +2072,31 @@ header {
     max-width: none;
   }
 
-  /* 手機版緊湊雙欄排版 */
-  .anime-grid {
+  /* 手機版緊湊雙欄排版（可切換單欄大圖） */
+  .mobile-only-btn {
+    display: inline-flex;
+  }
+
+  .anime-grid,
+  .weekday-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.85rem;
+  }
+
+  .anime-grid.single-col,
+  .anime-grid.single-col .weekday-grid {
+    grid-template-columns: 1fr;
+    gap: 1.25rem;
+  }
+
+  .anime-grid.single-col .anime-summary {
+    -webkit-line-clamp: 4;
+    min-height: 4.5rem;
+    font-size: 0.86rem;
+  }
+
+  .anime-grid.single-col .anime-title {
+    font-size: 1.08rem;
   }
 
   .anime-card {

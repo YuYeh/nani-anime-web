@@ -344,6 +344,42 @@
     });
   };
 
+  const WEEKDAY_ORDER = [
+    { day: 1, label: '週一' },
+    { day: 2, label: '週二' },
+    { day: 3, label: '週三' },
+    { day: 4, label: '週四' },
+    { day: 5, label: '週五' },
+    { day: 6, label: '週六' },
+    { day: 0, label: '週日' },
+    { day: -1, label: '時間未定' },
+  ];
+
+  const groupEntriesByWeekday = (entries) => {
+    const buckets = new Map(WEEKDAY_ORDER.map(({ day }) => [day, []]));
+
+    for (const entry of entries) {
+      const wd = entry?.item?._weekday;
+      const key = typeof wd === 'number' && wd >= 0 && wd <= 6 ? wd : -1;
+      buckets.get(key).push(entry);
+    }
+
+    for (const list of buckets.values()) {
+      list.sort((a, b) => {
+        const tA = a.item._airTime || '99:99';
+        const tB = b.item._airTime || '99:99';
+        if (tA !== tB) return tA.localeCompare(tB);
+        return (a.item._ts ?? Number.MAX_SAFE_INTEGER) - (b.item._ts ?? Number.MAX_SAFE_INTEGER);
+      });
+    }
+
+    return WEEKDAY_ORDER.map(({ day, label }) => ({
+      day,
+      label,
+      entries: buckets.get(day),
+    })).filter((g) => g.entries.length > 0);
+  };
+
   window.NaniAnime = window.NaniAnime || {};
   window.NaniAnime.store = {
     setDatabase,
@@ -353,11 +389,9 @@
     getYearQuarterCounts,
     getDbItemByBgmId,
     getYearRange,
-    getQuarterFromMonth,
     getItemBgmId,
     normalizeMediaType,
     getWatchStatus,
-    setWatchStatus,
     toggleWatchStatus,
     getWatchlist,
     getWatchlistCounts,
@@ -368,5 +402,6 @@
     removeSearchHistory,
     searchLocalDatabase,
     filterEntryList,
+    groupEntriesByWeekday,
   };
 })();

@@ -15,6 +15,18 @@
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="preconnect" href="https://api.bgm.tv" crossorigin>
 
+  <!-- 防閃爍主題初始化（於 CSS 解析前套用使用者偏好或系統主題） -->
+  <script>
+    (() => {
+      try {
+        const saved = localStorage.getItem('nani_theme');
+        const prefersLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+        const theme = saved === 'light' || saved === 'dark' ? saved : (prefersLight ? 'light' : 'dark');
+        document.documentElement.dataset.theme = theme;
+      } catch {}
+    })();
+  </script>
+
   <!-- CSS 獨立樣式檔 -->
   <link rel="stylesheet" href="css/style.css">
 
@@ -36,7 +48,11 @@
   </div>
 
   <div class="container">
-    <header>
+    <header class="site-header">
+      <div class="header-actions">
+        <button type="button" class="icon-tool-btn" id="themeToggleBtn" aria-label="切換深淺色主題" title="切換深色／淺色主題">☀️</button>
+        <button type="button" class="icon-tool-btn" id="settingsBtn" aria-label="開啟偏好設定" title="設定（TMDB 官方簡介）">⚙️</button>
+      </div>
       <h1>Nani Anime</h1>
       <p id="headerSubtitle">歷年新番季度分類瀏覽（Bangumi API）</p>
     </header>
@@ -67,6 +83,12 @@
         <!-- 季內篩選、完整片單與排序工具列 -->
         <div class="filter-toolbar" id="browseFilterToolbar">
           <div class="filter-row">
+            <div class="pill-group" id="regionPills" role="group" aria-label="動畫地區分類">
+              <button type="button" class="filter-pill active" data-region="jp">日漫</button>
+              <button type="button" class="filter-pill" data-region="cn">國漫</button>
+              <button type="button" class="filter-pill" data-region="west">歐美</button>
+              <button type="button" class="filter-pill" data-region="all">全部地區</button>
+            </div>
             <div class="pill-group" id="mediaTypePills" role="group" aria-label="動畫類型篩選">
               <button type="button" class="filter-pill active" data-type="all">全部類型</button>
               <button type="button" class="filter-pill" data-type="tv">TV</button>
@@ -94,10 +116,15 @@
               <option value="rating">依評分 (高→低)</option>
               <option value="title">依名稱</option>
             </select>
+            <button type="button" class="toggle-chip" id="browseViewToggle" aria-pressed="false" title="切換網格總覽或每週放送時間表">📆 週曆視角</button>
+            <button type="button" class="toggle-chip mobile-only-btn" id="mobileColsToggleBtn" aria-pressed="false" title="切換手機版雙欄／單欄排版">▭ 單欄大圖</button>
             <button type="button" class="toggle-chip active" id="completeCatalogToggle" aria-pressed="true" title="自動合併 Bangumi 官方完整該季條目（補齊老番、劇場版、OVA與非日系作品）">📚 完整片單</button>
             <button type="button" class="toggle-chip" id="hideWatchedToggle" aria-pressed="false" title="隱藏已標記看過的動畫">🙈 隱藏已看過</button>
             <button type="button" class="toggle-chip dice-btn" id="browseRandomBtn" title="從目前篩選清單中隨機抽一部">🎲 隨機抽番</button>
           </div>
+
+          <!-- 每週放送時間表星期篩選列（僅於週曆視角顯示） -->
+          <div class="weekday-tabs" id="weekdayTabs" role="group" aria-label="依放送星期篩選" hidden></div>
         </div>
       </div>
     </section>
@@ -125,6 +152,12 @@
         </div>
 
         <div class="filter-row filter-row-actions">
+          <select id="discoverRegion" class="control-select" aria-label="動畫地區">
+            <option value="jp" selected>日漫（預設）</option>
+            <option value="cn">國漫（國創）</option>
+            <option value="west">歐美動畫</option>
+            <option value="all">全部地區</option>
+          </select>
           <select id="discoverYearRange" class="control-select" aria-label="年代區間">
             <option value="">全部年代</option>
             <option value="recent3">近 3 年新番</option>
@@ -291,6 +324,31 @@
       </div>
       </div>
       <button type="button" class="modal-side-arrow modal-side-next" id="modalSideNextBtn" aria-label="下一部動畫" title="下一部（→ 鍵）" hidden>&#8250;</button>
+    </div>
+  </div>
+
+  <!-- 設定彈窗（TMDB zh-TW 官方簡介與快取管理） -->
+  <div class="modal" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle" aria-hidden="true">
+    <div class="modal-content settings-modal-content">
+      <div class="modal-topbar">
+        <h2 class="settings-modal-title" id="settingsModalTitle">⚙️ 偏好設定</h2>
+        <button type="button" class="close-btn" id="closeSettingsModal" aria-label="關閉設定">&times;</button>
+      </div>
+      <div class="settings-modal-body">
+        <div class="settings-group">
+          <label class="settings-label" for="tmdbTokenInput">TMDB API Read Access Token（或 v3 API Key，選填）</label>
+          <input type="password" id="tmdbTokenInput" class="settings-input" placeholder="貼上免費 TMDB Token 以啟用台灣官方分季簡介..." autocomplete="off" />
+          <p class="settings-hint">僅儲存於您本機瀏覽器 <code>localStorage</code>，未填寫時自動維持免金鑰「Bangumi ＋ 維基百科 zh-TW ＋ 自動翻譯」管線。可至 <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">TMDB API 設定頁</a>免費申請。</p>
+        </div>
+        <label class="settings-checkbox-row">
+          <input type="checkbox" id="preferTmdbCheckbox" />
+          <span>優先使用 TMDB 台灣官方簡介（即使 Bangumi 已有簡轉繁簡介亦優先採用 TMDB）</span>
+        </label>
+        <div class="settings-actions">
+          <button type="button" class="step-btn" id="clearSubjectCacheBtn">🗑️ 清除簡介快取</button>
+          <button type="button" class="spotlight-detail-btn" id="saveSettingsBtn">儲存設定</button>
+        </div>
+      </div>
     </div>
   </div>
 

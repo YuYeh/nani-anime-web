@@ -31,6 +31,7 @@
     getWatchlistCounts,
     getYearQuarterCounts,
     getYearRange,
+    groupEntriesByWeekday,
     importWatchlist,
     removeSearchHistory,
     setDatabase,
@@ -55,6 +56,15 @@
   const PREF_YEAR_ORDER_KEY = 'nani_year_order';
   const PREF_HIDE_WATCHED_KEY = 'nani_hide_watched';
   const PREF_COMPLETE_CATALOG_KEY = 'nani_complete_catalog';
+  const PREF_MOBILE_COLS_KEY = 'nani_mobile_cols';
+  const PREF_REGION_KEY = 'nani_region';
+
+  const REGION_LABELS = {
+    jp: '日漫',
+    cn: '國漫',
+    west: '歐美',
+    all: '全部地區',
+  };
 
   const readBoolPref = (key, fallback) => {
     try {
@@ -103,14 +113,19 @@
     prevSeasonBtn: document.getElementById('prevSeasonBtn'),
     nextSeasonBtn: document.getElementById('nextSeasonBtn'),
     currentSeasonBtn: document.getElementById('currentSeasonBtn'),
+    regionPills: document.getElementById('regionPills'),
     mediaTypePills: document.getElementById('mediaTypePills'),
     platformPills: document.getElementById('platformPills'),
     quickFilterInput: document.getElementById('quickFilterInput'),
     browseSortSelect: document.getElementById('browseSortSelect'),
+    browseViewToggle: document.getElementById('browseViewToggle'),
+    mobileColsToggleBtn: document.getElementById('mobileColsToggleBtn'),
     completeCatalogToggle: document.getElementById('completeCatalogToggle'),
     hideWatchedToggle: document.getElementById('hideWatchedToggle'),
     browseRandomBtn: document.getElementById('browseRandomBtn'),
+    weekdayTabs: document.getElementById('weekdayTabs'),
     discoverTagPills: document.getElementById('discoverTagPills'),
+    discoverRegion: document.getElementById('discoverRegion'),
     discoverYearRange: document.getElementById('discoverYearRange'),
     discoverMinRating: document.getElementById('discoverMinRating'),
     discoverMediaType: document.getElementById('discoverMediaType'),
@@ -161,20 +176,26 @@
   let currentMonth = resolvedTodaySeason.month;
   let yearOrder = localStorage.getItem(PREF_YEAR_ORDER_KEY) === 'asc' ? 'asc' : 'desc';
 
-  // Browse filter & complete catalog state
+  // Browse filter, region, weekly schedule & complete catalog state
+  const savedRegion = localStorage.getItem(PREF_REGION_KEY);
+  let browseRegion = ['jp', 'cn', 'west', 'all'].includes(savedRegion) ? savedRegion : 'jp';
   let browseMediaType = 'all';
   let browsePlatform = 'all';
   let browseQuickQuery = '';
   let browseSort = 'date';
+  let browseViewMode = 'grid'; // 'grid' | 'weekly'
+  let selectedWeekday = 'all'; // 'all' | 0..6 | -1
+  let mobileSingleCol = localStorage.getItem(PREF_MOBILE_COLS_KEY) === '1';
   let completeCatalogEnabled = readBoolPref(PREF_COMPLETE_CATALOG_KEY, true);
   let hideWatched = readBoolPref(PREF_HIDE_WATCHED_KEY, false);
 
-  // Per-season merged complete catalog cache in memory: "YYYY-Q" -> { entries, offset, total, hasMore }
+  // Per-season+region merged complete catalog cache: "YYYY-Q-region" -> { entries, offset, total, hasMore }
   const completeSeasonCache = new Map();
   let seasonFetchController = null;
 
   // Discover state
   let discoverTag = '';
+  let discoverRegion = 'jp';
   let discoverYearRange = '';
   let discoverMinRating = 7.5;
   let discoverMediaType = 'all';
@@ -306,6 +327,23 @@
   const syncYearOrderButton = () => {
     if (!dom.yearOrderToggleBtn) return;
     dom.yearOrderToggleBtn.textContent = yearOrder === 'asc' ? '↑ 舊→新' : '↓ 新→舊';
+  };
+
+  const syncBrowseViewButton = () => {
+    if (!dom.browseViewToggle) return;
+    const isWeekly = browseViewMode === 'weekly';
+    dom.browseViewToggle.classList.toggle('active', isWeekly);
+    dom.browseViewToggle.setAttribute('aria-pressed', String(isWeekly));
+    dom.browseViewToggle.textContent = isWeekly ? '⊞ 網格總覽' : '📆 週曆視角';
+    if (dom.weekdayTabs) dom.weekdayTabs.hidden = !isWeekly;
+  };
+
+  const syncMobileColsButton = () => {
+    dom.animeGrid?.classList.toggle('single-col', mobileSingleCol);
+    if (!dom.mobileColsToggleBtn) return;
+    dom.mobileColsToggleBtn.classList.toggle('active', mobileSingleCol);
+    dom.mobileColsToggleBtn.setAttribute('aria-pressed', String(mobileSingleCol));
+    dom.mobileColsToggleBtn.textContent = mobileSingleCol ? '⊞ 切換雙欄' : '▭ 單欄大圖';
   };
 
   const updateStickySeasonBar = () => {
@@ -531,6 +569,12 @@
     });
   };
 
+  const syncRegionPills = () => {
+    dom.regionPills?.querySelectorAll('.filter-pill').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.region === browseRegion);
+    });
+  };
+
   const initUI = () => {
     cleanupCorruptCache();
     const initialSeason = getCurrentYearAndQuarter();
@@ -540,9 +584,12 @@
 
     initYearSelect();
     initMonthTabs();
+    syncRegionPills();
     syncWatchlistCounters();
     syncHideWatchedButtons();
     syncCompleteCatalogButton();
+    syncBrowseViewButton();
+    syncMobileColsButton();
     renderSearchHistory();
     updateSeasonStepButtons(false);
     initScrollObservers();
@@ -810,7 +857,12 @@
   };
 
   const formatCardMeta = (dateStr, data, item) => {
-    const parts = [`首播：${dateStr}`];
+    const parts = [];
+    if (currentMode === 'browse' && browseViewMode === 'weekly' && item?._airTime) {
+      parts.push(`放送 ${item._airTime}`);
+    } else {
+      parts.push(`首播：${dateStr}`);
+    }
     const typeLabel =
       data?.platform && data.platform !== 'TV 動畫'
         ? toTraditional(data.platform)
@@ -1108,15 +1160,17 @@
   // Browse Mode: Complete Catalog Merge, Filtering, Sorting & Random Pick
   // ============================================================================
 
+  const getSeasonCacheKey = (year, month, region = browseRegion) => `${year}-${month}-${region}`;
+
   const getMergedSeasonEntries = (year, month) => {
-    const key = `${year}-${month}`;
-    const dbItems = getSeasonItems(year, month);
-    const completeData = completeCatalogEnabled ? completeSeasonCache.get(key) : null;
+    const key = getSeasonCacheKey(year, month, browseRegion);
+    const isNonJpRegion = browseRegion === 'cn' || browseRegion === 'west';
+    const completeData =
+      completeCatalogEnabled || isNonJpRegion ? completeSeasonCache.get(key) : null;
 
     const mergedMap = new Map();
     const noIdEntries = [];
 
-    // 若啟用完整片單，以 Bangumi 官方熱度序為基底並優先補齊 previewDetails
     if (completeData && Array.isArray(completeData.entries)) {
       completeData.entries.forEach((entry, idx) => {
         const id = getItemBgmId(entry.item);
@@ -1126,12 +1180,16 @@
       });
     }
 
-    // 合併 bangumi-data 條目（保留完整串流連結與尚未被前 50 筆拉到的主流新番）
+    // 國漫 / 歐美專區直接採用 Bangumi 官方地區標籤結果，不混入日本 bangumi-data
+    if (isNonJpRegion) {
+      return [...mergedMap.values(), ...noIdEntries];
+    }
+
+    const dbItems = getSeasonItems(year, month);
     dbItems.forEach((item, idx) => {
       const id = getItemBgmId(item);
       if (id && mergedMap.has(id)) {
         const existing = mergedMap.get(id);
-        // 以 bangumi-data 的 sites 與 zh-Hant 為主，保留 API 預取的 previewDetails
         mergedMap.set(id, {
           item: { ...existing.item, ...item, sites: item.sites || existing.item.sites },
           previewDetails: existing.previewDetails,
@@ -1180,6 +1238,7 @@
   const renderEntryGrid = (entries, { deferNetwork = false } = {}) => {
     clearApiQueue();
     disconnectCardObserver();
+    dom.animeGrid.classList.remove('weekly-mode');
     currentRenderedEntries = entries;
     currentRenderedOpeners = new Array(entries.length);
 
@@ -1190,9 +1249,101 @@
     dom.animeGrid.replaceChildren(fragment);
   };
 
+  const renderWeekdayTabs = (groups) => {
+    if (!dom.weekdayTabs) return;
+    const todayDay = new Date().getDay();
+    const frag = document.createDocumentFragment();
+
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = `filter-pill weekday-pill${selectedWeekday === 'all' ? ' active' : ''}`;
+    allBtn.dataset.weekday = 'all';
+    allBtn.textContent = '全部星期';
+    frag.appendChild(allBtn);
+
+    groups.forEach(({ day, label, entries }) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isSelected = String(selectedWeekday) === String(day);
+      btn.className = `filter-pill weekday-pill${isSelected ? ' active' : ''}`;
+      btn.dataset.weekday = String(day);
+      btn.append(document.createTextNode(`${label} (${entries.length})`));
+      if (day === todayDay) {
+        const dot = document.createElement('span');
+        dot.className = 'today-dot';
+        dot.textContent = '今天';
+        btn.appendChild(dot);
+      }
+      frag.appendChild(btn);
+    });
+
+    dom.weekdayTabs.replaceChildren(frag);
+    dom.weekdayTabs.hidden = false;
+  };
+
+  const renderWeeklyScheduleGrid = (entries, { deferNetwork = false } = {}) => {
+    clearApiQueue();
+    disconnectCardObserver();
+    dom.animeGrid.classList.add('weekly-mode');
+
+    const groups = groupEntriesByWeekday(entries);
+    const validDays = new Set(groups.map((g) => String(g.day)));
+    if (selectedWeekday !== 'all' && !validDays.has(String(selectedWeekday))) {
+      selectedWeekday = 'all';
+    }
+    renderWeekdayTabs(groups);
+
+    const visibleGroups =
+      selectedWeekday === 'all'
+        ? groups
+        : groups.filter((g) => String(g.day) === String(selectedWeekday));
+
+    const flattened = [];
+    visibleGroups.forEach((g) => flattened.push(...g.entries));
+    currentRenderedEntries = flattened;
+    currentRenderedOpeners = new Array(flattened.length);
+
+    const todayDay = new Date().getDay();
+    const outerFrag = document.createDocumentFragment();
+    let globalIdx = 0;
+
+    visibleGroups.forEach(({ day, label, entries: dayEntries }) => {
+      const section = document.createElement('section');
+      section.className = 'weekday-section';
+
+      const header = document.createElement('h3');
+      header.className = `weekday-header${day === todayDay ? ' is-today' : ''}`;
+      header.append(document.createTextNode(label));
+
+      if (day === todayDay) {
+        const dot = document.createElement('span');
+        dot.className = 'today-dot';
+        dot.textContent = '今天放送';
+        header.appendChild(dot);
+      }
+
+      const countEl = document.createElement('span');
+      countEl.className = 'weekday-count';
+      countEl.textContent = `共 ${dayEntries.length} 部`;
+      header.appendChild(countEl);
+
+      const grid = document.createElement('div');
+      grid.className = 'weekday-grid';
+      dayEntries.forEach(({ item, previewDetails }) => {
+        grid.appendChild(createAnimeCard(item, previewDetails, globalIdx++, { deferNetwork }));
+      });
+
+      section.append(header, grid);
+      outerFrag.appendChild(section);
+    });
+
+    dom.animeGrid.replaceChildren(outerFrag);
+  };
+
   const renderBrowseGridFromMemory = ({ isLoadingComplete = false } = {}) => {
-    const key = `${currentYear}-${currentMonth}`;
+    const key = getSeasonCacheKey(currentYear, currentMonth, browseRegion);
     const seasonName = SEASON_NAMES[currentMonth] ?? '';
+    const regionLabel = REGION_LABELS[browseRegion] ?? '日漫';
     const rawMerged = getMergedSeasonEntries(currentYear, currentMonth);
     const filtered = filterEntryList(rawMerged, {
       mediaType: browseMediaType,
@@ -1205,43 +1356,51 @@
     if (sorted.length === 0) {
       clearApiQueue();
       disconnectCardObserver();
+      currentRenderedEntries = [];
       currentRenderedOpeners = [];
       dom.animeGrid.replaceChildren();
       if (isLoadingComplete) {
         renderSkeletonGrid(8);
-        setStatusMessage(`正在載入 ${currentYear} 年 ${seasonName}季完整動畫清單...`);
+        setStatusMessage(`正在載入 ${currentYear} 年 ${seasonName}季（${regionLabel}）動畫清單...`);
       } else if (rawMerged.length > 0) {
         setStatusMessage(
-          `${currentYear} 年 ${seasonName}季共 ${rawMerged.length} 部動畫，目前篩選條件下無符合項目。`
+          `${currentYear} 年 ${seasonName}季（${regionLabel}）共 ${rawMerged.length} 部動畫，目前篩選條件下無符合項目。`
         );
       } else {
-        setStatusMessage(`${currentYear} 年 ${seasonName}季 (自 ${currentMonth} 月起) 暫無新番記錄。`);
+        setStatusMessage(`${currentYear} 年 ${seasonName}季（${regionLabel}）暫無動畫記錄。`);
       }
       dom.loadMoreWrap.hidden = true;
       updateSeasonStepButtons(false);
       return;
     }
 
-    renderEntryGrid(sorted, { deferNetwork: isLoadingComplete });
+    if (browseViewMode === 'weekly') {
+      renderWeeklyScheduleGrid(sorted, { deferNetwork: isLoadingComplete });
+    } else {
+      if (dom.weekdayTabs) dom.weekdayTabs.hidden = true;
+      renderEntryGrid(sorted, { deferNetwork: isLoadingComplete });
+    }
 
-    const completeData = completeCatalogEnabled ? completeSeasonCache.get(key) : null;
+    const isNonJpRegion = browseRegion === 'cn' || browseRegion === 'west';
+    const completeData =
+      completeCatalogEnabled || isNonJpRegion ? completeSeasonCache.get(key) : null;
     const totalHint =
       completeData && completeData.total > rawMerged.length
-        ? `（Bangumi 該季共 ${completeData.total} 部，已載入 ${rawMerged.length} 部）`
+        ? `（Bangumi 該季${regionLabel}共 ${completeData.total} 部，已載入 ${rawMerged.length} 部）`
         : '';
     const filterNote =
       sorted.length !== rawMerged.length ? `，篩選後顯示 ${sorted.length} 部` : '';
     const loadingNote = isLoadingComplete ? ' · 正在補齊完整片單...' : '';
 
     setStatusMessage(
-      `${currentYear} 年 ${seasonName}季新番：已收錄 ${rawMerged.length} 部${filterNote}${totalHint}${loadingNote}`
+      `${currentYear} 年 ${seasonName}季（${regionLabel}）：已收錄 ${rawMerged.length} 部${filterNote}${totalHint}${loadingNote}`
     );
 
-    const canLoadMore = Boolean(completeCatalogEnabled && completeData?.hasMore);
+    const canLoadMore = Boolean((completeCatalogEnabled || isNonJpRegion) && completeData?.hasMore);
     dom.loadMoreWrap.hidden = !canLoadMore;
     if (canLoadMore) {
       dom.loadMoreBtn.disabled = false;
-      dom.loadMoreBtn.textContent = `載入更多該季條目（尚有 ${Math.max(0, completeData.total - completeData.offset)} 部）`;
+      dom.loadMoreBtn.textContent = `載入更多該季${regionLabel}條目（尚有 ${Math.max(0, completeData.total - completeData.offset)} 部）`;
     }
 
     updateSeasonStepButtons(true);
@@ -1250,7 +1409,8 @@
   const loadCompleteSeasonData = async ({ append = false } = {}) => {
     const targetYear = currentYear;
     const targetMonth = currentMonth;
-    const key = `${targetYear}-${targetMonth}`;
+    const targetRegion = browseRegion;
+    const key = getSeasonCacheKey(targetYear, targetMonth, targetRegion);
     const existing = completeSeasonCache.get(key);
 
     if (!append && existing) {
@@ -1275,10 +1435,13 @@
         offset,
         limit: 50,
         sort: 'heat',
+        region: targetRegion,
         signal: controller.signal,
       });
       if (controller.signal.aborted || currentMode !== 'browse') return;
-      if (currentYear !== targetYear || currentMonth !== targetMonth) return;
+      if (currentYear !== targetYear || currentMonth !== targetMonth || browseRegion !== targetRegion) {
+        return;
+      }
 
       const prevEntries = append && existing ? existing.entries : [];
       completeSeasonCache.set(key, {
@@ -1292,7 +1455,12 @@
     } catch (err) {
       if (controller.signal.aborted) return;
       console.warn('完整片單補齊失敗（保留 bangumi-data 清單）:', err);
-      if (currentMode === 'browse' && currentYear === targetYear && currentMonth === targetMonth) {
+      if (
+        currentMode === 'browse' &&
+        currentYear === targetYear &&
+        currentMonth === targetMonth &&
+        browseRegion === targetRegion
+      ) {
         renderBrowseGridFromMemory();
       }
     } finally {
@@ -1309,8 +1477,10 @@
       seasonFetchController = null;
     }
 
-    const key = `${currentYear}-${currentMonth}`;
-    const needsCompleteFetch = completeCatalogEnabled && !completeSeasonCache.has(key);
+    const key = getSeasonCacheKey(currentYear, currentMonth, browseRegion);
+    const isNonJpRegion = browseRegion === 'cn' || browseRegion === 'west';
+    const needsCompleteFetch =
+      (completeCatalogEnabled || isNonJpRegion) && !completeSeasonCache.has(key);
 
     renderBrowseGridFromMemory({ isLoadingComplete: needsCompleteFetch });
 
@@ -1341,9 +1511,10 @@
       );
     } else {
       renderEntryGrid(filtered);
+      const regionText = REGION_LABELS[discoverRegion] ?? '日漫';
       const tagText = discoverTag ? `題材「${toTraditional(discoverTag)}」` : '全題材';
       setStatusMessage(
-        `✨ 找番探索（${tagText}）：共找到 ${discoverState.total.toLocaleString()} 部，目前顯示 ${filtered.length} 部`
+        `✨ 找番探索（${regionText} · ${tagText}）：共找到 ${discoverState.total.toLocaleString()} 部，目前顯示 ${filtered.length} 部`
       );
     }
 
@@ -1378,6 +1549,7 @@
         minRating: discoverMinRating,
         yearRange: discoverYearRange,
         sort: discoverSort,
+        region: discoverRegion,
         offset,
         limit: 30,
         signal: controller.signal,
@@ -1691,6 +1863,18 @@
     // 年份順／倒序切換
     dom.yearOrderToggleBtn?.addEventListener('click', toggleYearOrder);
 
+    // 地區分類 Pills（Browse，預設日漫）
+    dom.regionPills?.addEventListener('click', (e) => {
+      const btn = e.target.closest('.filter-pill');
+      if (!btn) return;
+      const nextRegion = btn.dataset.region || 'jp';
+      if (nextRegion === browseRegion) return;
+      browseRegion = nextRegion;
+      writePref(PREF_REGION_KEY, browseRegion);
+      syncRegionPills();
+      renderBrowseResults();
+    });
+
     // 類型篩選 Pills（Browse）
     dom.mediaTypePills?.addEventListener('click', (e) => {
       const btn = e.target.closest('.filter-pill');
@@ -1731,6 +1915,33 @@
     dom.browseSortSelect?.addEventListener('change', (e) => {
       browseSort = e.target.value;
       renderBrowseGridFromMemory();
+    });
+
+    // 週曆視角切換
+    dom.browseViewToggle?.addEventListener('click', () => {
+      browseViewMode = browseViewMode === 'grid' ? 'weekly' : 'grid';
+      selectedWeekday = 'all';
+      syncBrowseViewButton();
+      renderBrowseGridFromMemory();
+      showToast(browseViewMode === 'weekly' ? '📆 已切換為每週放送時間表' : '⊞ 已切換為網格總覽');
+    });
+
+    // 週曆星期篩選列
+    dom.weekdayTabs?.addEventListener('click', (e) => {
+      const btn = e.target.closest('.weekday-pill');
+      if (!btn) return;
+      const nextDay = btn.dataset.weekday ?? 'all';
+      if (String(nextDay) === String(selectedWeekday)) return;
+      selectedWeekday = nextDay;
+      renderBrowseGridFromMemory();
+    });
+
+    // 手機單欄 / 雙欄密度切換
+    dom.mobileColsToggleBtn?.addEventListener('click', () => {
+      mobileSingleCol = !mobileSingleCol;
+      writePref(PREF_MOBILE_COLS_KEY, mobileSingleCol ? '1' : '0');
+      syncMobileColsButton();
+      showToast(mobileSingleCol ? '▭ 已切換為手機單欄大圖' : '⊞ 已切換為手機雙欄緊湊');
     });
 
     // 完整片單開關
@@ -1805,6 +2016,13 @@
       dom.discoverTagPills.querySelectorAll('.filter-pill').forEach((b) => {
         b.classList.toggle('active', b === btn);
       });
+      runDiscoverQuery({ append: false });
+    });
+
+    dom.discoverRegion?.addEventListener('change', (e) => {
+      const nextRegion = e.target.value || 'jp';
+      if (nextRegion === discoverRegion && discoverState.loaded) return;
+      discoverRegion = nextRegion;
       runDiscoverQuery({ append: false });
     });
 
@@ -1911,6 +2129,7 @@
     stepSeason,
     goToCurrentSeason,
     renderSkeletonGrid,
+    renderBrowseResults,
     renderSearchResults,
     refreshTitlesAfterOpenCC,
     switchMode,

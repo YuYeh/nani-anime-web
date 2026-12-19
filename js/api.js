@@ -58,6 +58,11 @@
   const loadAnimeDatabase = async ({ onBackgroundUpdate, signal } = {}) => {
     const cached = await getCachedDatabase();
     if (cached && Array.isArray(cached.items) && cached.items.length > 0) {
+      // 若舊版 IndexedDB 快取尚未包含週曆星期欄位，就地補解析（< 5ms）
+      if (cached.items[0] && !('_weekday' in cached.items[0])) {
+        cached.items = cached.items.map(enrichAnimeItem);
+        setCachedDatabase(cached);
+      }
       const ageMs = Date.now() - (Number(cached.savedAt) || 0);
       if (ageMs > DB_STALE_MS) {
         fetchAnimeDatabase()
@@ -404,19 +409,30 @@
     };
   };
 
+  const REGION_TAG_MAP = {
+    jp: ['日本'],
+    cn: ['国产'],
+    west: ['欧美'],
+    all: [],
+  };
+
   /**
-   * 撈取 Bangumi 官方完整該季條目（補齊老番、劇場版、OVA、非日系與超前新番）
+   * 撈取 Bangumi 官方完整該季條目（支援地區標籤：日漫／國漫／歐美／全部）
    */
   const fetchSeasonCompleteFromBangumi = async (
     year,
     month,
-    { offset = 0, limit = 50, sort = 'heat', signal } = {}
+    { offset = 0, limit = 50, sort = 'heat', region = 'jp', signal } = {}
   ) => {
     const { start, end } = getSeasonDateBounds(Number(year), Number(month));
     const filter = {
       type: [2],
       air_date: [`>=${start}`, `<${end}`],
     };
+    const regionTags = REGION_TAG_MAP[region] ?? [];
+    if (regionTags.length > 0) {
+      filter.tag = regionTags;
+    }
     if (sort === 'rank') {
       filter.rank = ['>0'];
     }
@@ -452,21 +468,26 @@
   };
 
   /**
-   * 「✨ 找番探索」模式查詢：依題材標籤、年代區間、評分門檻與排序探索高分動畫
+   * 「✨ 找番探索」模式查詢：依地區、題材標籤、年代區間、評分門檻與排序探索高分動畫
    */
   const discoverAnimeSubjects = async ({
     tags = [],
     minRating = 0,
     yearRange = '',
     sort = 'heat',
+    region = 'jp',
     offset = 0,
     limit = 30,
     signal,
   } = {}) => {
     const filter = { type: [2] };
 
-    if (Array.isArray(tags) && tags.length > 0) {
-      filter.tag = tags;
+    const combinedTags = [
+      ...(REGION_TAG_MAP[region] ?? []),
+      ...(Array.isArray(tags) ? tags : []),
+    ].filter(Boolean);
+    if (combinedTags.length > 0) {
+      filter.tag = [...new Set(combinedTags)];
     }
 
     if (Number(minRating) > 0) {

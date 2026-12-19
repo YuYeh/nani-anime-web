@@ -2,7 +2,7 @@
   'use strict';
 
   const { clearApiQueue, loadAnimeDatabase, searchAnimeSubjects } = window.NaniAnime.api;
-  const { dom: modalDom } = window.NaniAnime.modal;
+  const { dom: modalDom, showToast } = window.NaniAnime.modal;
   const { searchLocalDatabase } = window.NaniAnime.store;
   const {
     bindInternalControlEvents,
@@ -15,6 +15,7 @@
     initUI,
     isModalOpen,
     refreshTitlesAfterOpenCC,
+    renderBrowseResults,
     renderSearchResults,
     renderSkeletonGrid,
     selectSeason,
@@ -24,7 +25,13 @@
     stepSeason,
     switchMode,
   } = window.NaniAnime.ui;
-  const { getCachedSubject, initOpenCC } = window.NaniAnime.utils;
+  const {
+    clearAllSubjectCache,
+    getAppSettings,
+    getCachedSubject,
+    initOpenCC,
+    saveAppSettings,
+  } = window.NaniAnime.utils;
 
   let searchAbortController = null;
   let isApplyingHash = false;
@@ -172,6 +179,64 @@
   };
 
   // ============================================================================
+  // Theme Toggle (Dark / Light) & TMDB Settings Modal
+  // ============================================================================
+
+  const containerEl = document.querySelector('.container');
+  const themeToggleBtn = document.getElementById('themeToggleBtn');
+  const settingsBtn = document.getElementById('settingsBtn');
+  const settingsModal = document.getElementById('settingsModal');
+  const closeSettingsModalBtn = document.getElementById('closeSettingsModal');
+  const tmdbTokenInput = document.getElementById('tmdbTokenInput');
+  const preferTmdbCheckbox = document.getElementById('preferTmdbCheckbox');
+  const saveSettingsBtn = document.getElementById('saveSettingsBtn');
+  const clearSubjectCacheBtn = document.getElementById('clearSubjectCacheBtn');
+
+  const syncThemeButton = () => {
+    if (!themeToggleBtn) return;
+    const isLight = document.documentElement.dataset.theme === 'light';
+    themeToggleBtn.textContent = isLight ? '🌙' : '☀️';
+    themeToggleBtn.title = isLight ? '切換為深色主題' : '切換為淺色主題';
+    themeToggleBtn.setAttribute('aria-label', themeToggleBtn.title);
+  };
+
+  const toggleTheme = () => {
+    const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem('nani_theme', next);
+    } catch {
+      // ignore storage errors
+    }
+    syncThemeButton();
+    showToast(next === 'light' ? '☀️ 已切換為淺色主題' : '🌙 已切換為深色主題');
+  };
+
+  const isSettingsModalOpen = () => Boolean(settingsModal?.classList.contains('active'));
+
+  const openSettingsModal = () => {
+    if (!settingsModal) return;
+    const settings = getAppSettings();
+    if (tmdbTokenInput) tmdbTokenInput.value = settings.tmdbToken;
+    if (preferTmdbCheckbox) preferTmdbCheckbox.checked = settings.preferTmdbSummary;
+
+    settingsModal.classList.add('active');
+    settingsModal.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('modal-open');
+    if (containerEl) containerEl.inert = true;
+    tmdbTokenInput?.focus();
+  };
+
+  const closeSettingsModal = () => {
+    if (!isSettingsModalOpen()) return;
+    settingsModal.classList.remove('active');
+    settingsModal.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('modal-open');
+    if (containerEl) containerEl.inert = false;
+    settingsBtn?.focus();
+  };
+
+  // ============================================================================
   // Event Bindings & Global Keyboard Shortcuts
   // ============================================================================
 
@@ -249,14 +314,45 @@
       }
     });
 
+    // 主題切換與設定彈窗
+    syncThemeButton();
+    themeToggleBtn?.addEventListener('click', toggleTheme);
+    settingsBtn?.addEventListener('click', openSettingsModal);
+    closeSettingsModalBtn?.addEventListener('click', closeSettingsModal);
+    settingsModal?.addEventListener('click', (e) => {
+      if (e.target === settingsModal) closeSettingsModal();
+    });
+
+    saveSettingsBtn?.addEventListener('click', () => {
+      const token = tmdbTokenInput?.value?.trim() || '';
+      const prefer = Boolean(preferTmdbCheckbox?.checked);
+      saveAppSettings({ tmdbToken: token, preferTmdbSummary: prefer });
+      clearAllSubjectCache();
+      closeSettingsModal();
+      showToast(token ? '✅ 已儲存 TMDB 設定並重整簡介快取' : '✅ 已儲存設定');
+      if (getCurrentMode() === 'browse') renderBrowseResults();
+    });
+
+    clearSubjectCacheBtn?.addEventListener('click', () => {
+      const count = clearAllSubjectCache();
+      showToast(`🗑️ 已清除 ${count} 筆簡介快取`);
+      if (getCurrentMode() === 'browse') renderBrowseResults();
+    });
+
     // 全域鍵盤快捷鍵
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && isModalOpen()) {
-        closeDetailModal();
-        return;
+      if (e.key === 'Escape') {
+        if (isSettingsModalOpen()) {
+          closeSettingsModal();
+          return;
+        }
+        if (isModalOpen()) {
+          closeDetailModal();
+          return;
+        }
       }
 
-      if (isModalOpen() || isTypingElement(document.activeElement)) return;
+      if (isModalOpen() || isSettingsModalOpen() || isTypingElement(document.activeElement)) return;
 
       if (e.key === '/') {
         e.preventDefault();

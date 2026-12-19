@@ -40,6 +40,7 @@
   const CACHE_PREFIX = 'bgm_v8_subject_';
   const LEGACY_CACHE_PREFIXES = ['bgm_v7_subject_'];
   const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 天
+  const SETTINGS_KEY = 'nani_settings_v1';
 
   const DB_NAME = 'nani_anime_db';
   const DB_VERSION = 1;
@@ -478,10 +479,151 @@
     }
   };
 
+  // ============================================================================
+  // User Settings & TMDB zh-TW Official Overview Fallback
+  // ============================================================================
+
+  const getAppSettings = () => {
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY);
+      if (!raw) return { tmdbToken: '', preferTmdbSummary: false };
+      const parsed = JSON.parse(raw);
+      return {
+        tmdbToken: typeof parsed?.tmdbToken === 'string' ? parsed.tmdbToken.trim() : '',
+        preferTmdbSummary: Boolean(parsed?.preferTmdbSummary),
+      };
+    } catch {
+      return { tmdbToken: '', preferTmdbSummary: false };
+    }
+  };
+
+  const saveAppSettings = ({ tmdbToken = '', preferTmdbSummary = false } = {}) => {
+    try {
+      localStorage.setItem(
+        SETTINGS_KEY,
+        JSON.stringify({
+          tmdbToken: String(tmdbToken || '').trim(),
+          preferTmdbSummary: Boolean(preferTmdbSummary),
+        })
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const clearAllSubjectCache = () => {
+    memorySubjectCache.clear();
+    try {
+      const toRemove = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith(CACHE_PREFIX)) toRemove.push(key);
+      }
+      toRemove.forEach((k) => localStorage.removeItem(k));
+      return toRemove.length;
+    } catch {
+      return 0;
+    }
+  };
+
+  const extractSeasonNumber = (title = '', originalTitle = '') => {
+    const combined = `${title} ${originalTitle}`;
+    const numMatch = combined.match(/(?:第\s*(\d+)\s*[季期部]|Season\s*(\d+)|(\d+)(?:nd|rd|th)\s*Season)/i);
+    if (numMatch) {
+      const n = Number(numMatch[1] || numMatch[2] || numMatch[3]);
+      if (n >= 2 && n <= 20) return n;
+    }
+    const cnMap = { 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+    const cnMatch = combined.match(/第([二三四五六七八九])[季期部]/);
+    if (cnMatch && cnMap[cnMatch[1]]) return cnMap[cnMatch[1]];
+    if (/\bIII\b/.test(combined)) return 3;
+    if (/\bII\b/.test(combined)) return 2;
+    return 1;
+  };
+
+  const stripSeasonSuffix = (str) =>
+    String(str || '')
+      .replace(/(?:第[\d二三四五六七八九十]+[季期部]|Season\s*\d+|Part\s*\d+|\b(?:II|III|IV)\b|\d+(?:nd|rd|th)\s*Season).*/gi, '')
+      .trim();
+
+  const buildTmdbRequest = (pathAndQuery, token) => {
+    const cleanToken = String(token || '').trim();
+    // 支援 TMDB v4 Read Access Token (JWT) 與 v3 32碼 API Key
+    const isV3Key = /^[a-f0-9]{32}$/i.test(cleanToken);
+    if (isV3Key) {
+      const sep = pathAndQuery.includes('?') ? '&' : '?';
+      return {
+        url: `https://api.themoviedb.org/3${pathAndQuery}${sep}api_key=${encodeURIComponent(cleanToken)}`,
+        headers: {},
+      };
+    }
+    return {
+      url: `https://api.themoviedb.org/3${pathAndQuery}`,
+      headers: { Authorization: `Bearer ${cleanToken}` },
+    };
+  };
+
+  const fetchTmdbZhTwSummary = async ({ zhTitle = '', originalTitle = '', signal } = {}) => {
+    const { tmdbToken } = getAppSettings();
+    if (!tmdbToken) return null;
+
+    const seasonNum = extractSeasonNumber(zhTitle, originalTitle);
+    const baseQuery = stripSeasonSuffix(zhTitle) || stripSeasonSuffix(originalTitle) || zhTitle || originalTitle;
+    if (!baseQuery) return null;
+
+    try {
+      const searchReq = buildTmdbRequest(
+        `/search/tv?language=zh-TW&query=${encodeURIComponent(baseQuery)}`,
+        tmdbToken
+      );
+      const res = await fetchWithTimeout(searchReq.url, { headers: searchReq.headers, signal }, 5000);
+      if (!res.ok) return null;
+
+      const json = await res.json();
+      const results = Array.isArray(json?.results) ? json.results : [];
+      if (results.length === 0) return null;
+
+      const normZh = normalizeMatchStr(stripSeasonSuffix(zhTitle));
+      const normOrig = normalizeMatchStr(stripSeasonSuffix(originalTitle));
+
+      const matched = results.find((r) => {
+        const nName = normalizeMatchStr(r?.name);
+        const nOrigName = normalizeMatchStr(r?.original_name);
+        const hitOrig = normOrig.length >= 2 && (nOrigName.includes(normOrig) || normOrig.includes(nOrigName));
+        const hitZh = normZh.length >= 2 && (nName.includes(normZh) || normZh.includes(nName));
+        return hitOrig || hitZh;
+      });
+      if (!matched) return null;
+
+      // 若為第 2 季以上續作，優先查詢該季專屬 zh-TW 簡介
+      if (seasonNum >= 2 && matched.id) {
+        const seasonReq = buildTmdbRequest(`/tv/${matched.id}/season/${seasonNum}?language=zh-TW`, tmdbToken);
+        const sRes = await fetchWithTimeout(seasonReq.url, { headers: seasonReq.headers, signal }, 5000);
+        if (sRes.ok) {
+          const sJson = await sRes.json();
+          if (typeof sJson?.overview === 'string' && sJson.overview.trim().length >= 15) {
+            return { summary: sJson.overview.trim(), tmdbId: matched.id };
+          }
+        }
+      }
+
+      if (typeof matched.overview === 'string' && matched.overview.trim().length >= 15) {
+        return { summary: matched.overview.trim(), tmdbId: matched.id };
+      }
+      return null;
+    } catch (err) {
+      if (err?.name === 'AbortError' && signal?.aborted) throw err;
+      console.warn('TMDB 查詢略過:', err);
+      return null;
+    }
+  };
+
   /**
-   * 統一三級簡介解析管線：
+   * 統一簡介解析管線：
+   * 0. 若使用者設定啟用 TMDB 優先且有 Token → 優先查詢 TMDB zh-TW
    * 1. Bangumi 逐段語系分離 + OpenCC cn->twp
-   * 2. 中文維基百科 zh-tw 故事簡介（嚴格原名/中文名比對，排除續作）
+   * 2. 若有 TMDB Token → 查 TMDB zh-TW；否則查中文維基百科 zh-tw
    * 3. 明確指定 sl 的分段自動翻譯（失敗絕不回傳半轉換日文、不寫入快取）
    */
   const resolveSummaryAndOriginal = async (
@@ -489,6 +631,19 @@
     { zhTitle = '', originalTitle = '', signal } = {}
   ) => {
     const { chinesePart, foreignPart, foreignLang } = splitSummarySegments(rawSummaryText);
+    const settings = getAppSettings();
+
+    if (settings.tmdbToken && settings.preferTmdbSummary) {
+      const tmdb = await fetchTmdbZhTwSummary({ zhTitle, originalTitle, signal });
+      if (tmdb && tmdb.summary) {
+        return {
+          summary: tmdb.summary,
+          originalSummary: foreignPart || null,
+          summarySource: 'tmdb',
+          translationFailed: false,
+        };
+      }
+    }
 
     if (chinesePart) {
       return {
@@ -497,6 +652,18 @@
         summarySource: 'bangumi',
         translationFailed: false,
       };
+    }
+
+    if (settings.tmdbToken) {
+      const tmdb = await fetchTmdbZhTwSummary({ zhTitle, originalTitle, signal });
+      if (tmdb && tmdb.summary) {
+        return {
+          summary: tmdb.summary,
+          originalSummary: foreignPart || null,
+          summarySource: 'tmdb',
+          translationFailed: false,
+        };
+      }
     }
 
     const wiki = await fetchWikipediaZhTwSummary({ zhTitle, originalTitle, signal });
@@ -847,13 +1014,45 @@
     return { year: date.getFullYear(), month: date.getMonth() + 1 };
   };
 
+  const parseBroadcastSchedule = (beginStr) => {
+    if (!beginStr || typeof beginStr !== 'string') {
+      return { weekday: null, airTime: '' };
+    }
+    const dateOnlyMatch = beginStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dateOnlyMatch) {
+      const localDate = new Date(
+        Number(dateOnlyMatch[1]),
+        Number(dateOnlyMatch[2]) - 1,
+        Number(dateOnlyMatch[3])
+      );
+      return {
+        weekday: Number.isNaN(localDate.getTime()) ? null : localDate.getDay(),
+        airTime: '',
+      };
+    }
+    const dt = new Date(beginStr);
+    if (Number.isNaN(dt.getTime())) {
+      return { weekday: null, airTime: '' };
+    }
+    const hasTime = beginStr.includes('T');
+    const hh = String(dt.getHours()).padStart(2, '0');
+    const mm = String(dt.getMinutes()).padStart(2, '0');
+    return {
+      weekday: dt.getDay(),
+      airTime: hasTime ? `${hh}:${mm}` : '',
+    };
+  };
+
   const enrichAnimeItem = (item) => {
     const dateInfo = parseBeginDate(item.begin);
+    const schedule = parseBroadcastSchedule(item.begin);
     const ts = item.begin ? Date.parse(item.begin) : Number.NaN;
     return {
       ...item,
       _year: dateInfo?.year ?? null,
       _month: dateInfo?.month ?? null,
+      _weekday: schedule.weekday,
+      _airTime: schedule.airTime,
       _ts: Number.isNaN(ts) ? Number.MAX_SAFE_INTEGER : ts,
       _dateStr: item.begin ? item.begin.slice(0, 10) : '不詳',
     };
@@ -903,6 +1102,8 @@
     const rawSummary = typeof details?.summary === 'string' ? details.summary.trim() : '';
     const { chinesePart, foreignPart } = splitSummarySegments(rawSummary);
     const hasChinese = Boolean(chinesePart);
+    const settings = getAppSettings();
+    const forceTmdb = Boolean(settings.tmdbToken && settings.preferTmdbSummary);
     const score =
       typeof details?.rating?.score === 'number' && details.rating.score > 0
         ? details.rating.score
@@ -910,11 +1111,11 @@
 
     return {
       title: toTraditional(details?.name_cn || details?.name || ''),
-      summary: hasChinese ? toTraditional(chinesePart) : '',
+      summary: hasChinese && !forceTmdb ? toTraditional(chinesePart) : '',
       originalSummary: foreignPart || null,
-      summarySource: hasChinese ? 'bangumi' : 'none',
+      summarySource: hasChinese && !forceTmdb ? 'bangumi' : 'none',
       rawSummary,
-      needsTranslation: !hasChinese,
+      needsTranslation: !hasChinese || forceTmdb,
       image:
         details?.images?.common ??
         details?.images?.medium ??
@@ -944,6 +1145,9 @@
     initOpenCC,
     toTraditional,
     fetchWithTimeout,
+    getAppSettings,
+    saveAppSettings,
+    clearAllSubjectCache,
     resolveSummaryAndOriginal,
     cleanupCorruptCache,
     getCachedSubject,

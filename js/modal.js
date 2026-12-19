@@ -166,7 +166,11 @@
     if (!el) return;
 
     el.className = 'source-badge';
-    if (source === 'wikipedia') {
+    if (source === 'tmdb') {
+      el.textContent = 'TMDB zh-TW';
+      el.classList.add('source-tmdb');
+      el.hidden = false;
+    } else if (source === 'wikipedia') {
       el.textContent = '維基百科 zh-TW';
       el.classList.add('source-wikipedia');
       el.hidden = false;
