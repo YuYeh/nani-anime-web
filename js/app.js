@@ -3,10 +3,13 @@
 
   const { clearApiQueue, loadAnimeDatabase, searchAnimeSubjects } = window.NaniAnime.api;
   const { dom: modalDom } = window.NaniAnime.modal;
+  const { searchLocalDatabase } = window.NaniAnime.store;
   const {
+    bindInternalControlEvents,
     closeDetailModal,
     dom,
     getCurrentMode,
+    getLastSearchKeyword,
     goToCurrentSeason,
     handleYearChange,
     initUI,
@@ -14,14 +17,17 @@
     refreshTitlesAfterOpenCC,
     renderSearchResults,
     renderSkeletonGrid,
+    selectSeason,
     setAnimeDatabase,
+    setOnStateChange,
     setStatusMessage,
     stepSeason,
     switchMode,
   } = window.NaniAnime.ui;
-  const { initOpenCC } = window.NaniAnime.utils;
+  const { getCachedSubject, initOpenCC } = window.NaniAnime.utils;
 
   let searchAbortController = null;
+  let isApplyingHash = false;
 
   const cancelOngoingSearch = () => {
     if (searchAbortController) {
@@ -30,11 +36,98 @@
     }
   };
 
+  // ============================================================================
+  // URL Hash Two-Way State Sync (Compatible with file:// and GitHub Pages)
+  // ============================================================================
+
+  const parseAppHash = () => {
+    const raw = (window.location.hash || '').replace(/^#/, '').trim();
+    if (!raw) return null;
+
+    if (raw === 'discover') return { mode: 'discover' };
+    if (raw === 'watchlist') return { mode: 'watchlist' };
+
+    const seasonMatch = raw.match(/^season=(\d{4})-(\d{1,2})$/);
+    if (seasonMatch) {
+      return {
+        mode: 'browse',
+        year: Number(seasonMatch[1]),
+        month: Number(seasonMatch[2]),
+      };
+    }
+
+    const searchMatch = raw.match(/^search=(.+)$/);
+    if (searchMatch) {
+      try {
+        return { mode: 'search', keyword: decodeURIComponent(searchMatch[1]) };
+      } catch {
+        return { mode: 'search', keyword: searchMatch[1] };
+      }
+    }
+
+    return null;
+  };
+
+  const syncHashFromState = ({ mode, year, month, keyword }) => {
+    if (isApplyingHash) return;
+    let nextHash = '';
+    if (mode === 'browse' && year && month) {
+      nextHash = `#season=${year}-${month}`;
+    } else if (mode === 'discover') {
+      nextHash = '#discover';
+    } else if (mode === 'watchlist') {
+      nextHash = '#watchlist';
+    } else if (mode === 'search' && keyword) {
+      nextHash = `#search=${encodeURIComponent(keyword)}`;
+    } else if (mode === 'search') {
+      nextHash = '#search';
+    }
+
+    if (nextHash && window.location.hash !== nextHash) {
+      try {
+        history.replaceState(history.state, '', nextHash);
+      } catch {
+        window.location.hash = nextHash;
+      }
+    }
+  };
+
+  const applyHashState = (parsed) => {
+    if (!parsed) return;
+    isApplyingHash = true;
+    try {
+      if (parsed.mode === 'browse' && parsed.year && parsed.month) {
+        switchMode('browse', { silent: true, restoreScroll: false });
+        selectSeason(parsed.year, parsed.month, { silent: true });
+      } else if (parsed.mode === 'discover') {
+        switchMode('discover', { silent: true, restoreScroll: false });
+      } else if (parsed.mode === 'watchlist') {
+        switchMode('watchlist', { silent: true, restoreScroll: false });
+      } else if (parsed.mode === 'search') {
+        switchMode('search', { silent: true, restoreScroll: false });
+        if (parsed.keyword) {
+          dom.searchInput.value = parsed.keyword;
+          handleSearch();
+        }
+      }
+    } finally {
+      isApplyingHash = false;
+    }
+  };
+
+  // ============================================================================
+  // Search with Local Database Offline Fallback
+  // ============================================================================
+
   const handleSearch = async () => {
     const keyword = dom.searchInput.value.trim();
     if (!keyword) {
       setStatusMessage('請先輸入動畫關鍵字！');
       dom.searchInput.focus();
+      return;
+    }
+
+    if (getCurrentMode() === 'search' && keyword === getLastSearchKeyword() && !searchAbortController) {
       return;
     }
 
@@ -50,11 +143,26 @@
     try {
       const results = await searchAnimeSubjects(keyword, { signal: controller.signal });
       if (controller.signal.aborted || getCurrentMode() !== 'search') return;
-      renderSearchResults(keyword, results);
+      renderSearchResults(keyword, results, { isLocalFallback: false });
     } catch (err) {
       if (controller.signal.aborted) return;
-      console.error('搜尋失敗:', err);
-      setStatusMessage(`錯誤：${err.message}`);
+      console.warn('Bangumi 搜尋 API 失敗，改用本機資料庫降級搜尋:', err);
+
+      const localItems = searchLocalDatabase(keyword, 50);
+      if (localItems.length > 0) {
+        const localEntries = localItems.map((item) => {
+          const bgmSite = item.sites?.find((s) => s.site === 'bangumi');
+          const bgmId = bgmSite?.id ? String(bgmSite.id) : null;
+          const cached = bgmId ? getCachedSubject(bgmId) : null;
+          return {
+            item,
+            previewDetails: cached && !cached.needsTranslation ? cached : null,
+          };
+        });
+        renderSearchResults(keyword, localEntries, { isLocalFallback: true });
+      } else {
+        setStatusMessage(`搜尋失敗：${err.message}`);
+      }
     } finally {
       if (searchAbortController === controller) {
         searchAbortController = null;
@@ -63,7 +171,20 @@
     }
   };
 
+  // ============================================================================
+  // Event Bindings & Global Keyboard Shortcuts
+  // ============================================================================
+
+  const isTypingElement = (el) => {
+    if (!el) return false;
+    const tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+  };
+
   const bindEvents = () => {
+    bindInternalControlEvents();
+    setOnStateChange(syncHashFromState);
+
     // 主導覽頁籤
     dom.tabBrowseBtn.addEventListener('click', () => {
       cancelOngoingSearch();
@@ -71,12 +192,24 @@
       switchMode('browse');
     });
 
+    dom.tabDiscoverBtn.addEventListener('click', () => {
+      cancelOngoingSearch();
+      dom.searchBtn.disabled = false;
+      switchMode('discover');
+    });
+
     dom.tabSearchBtn.addEventListener('click', () => {
       switchMode('search');
     });
 
+    dom.tabWatchlistBtn.addEventListener('click', () => {
+      cancelOngoingSearch();
+      dom.searchBtn.disabled = false;
+      switchMode('watchlist');
+    });
+
     // Tablist 左右方向鍵支援（無障礙規範）
-    const navTabs = [dom.tabBrowseBtn, dom.tabSearchBtn];
+    const navTabs = [dom.tabBrowseBtn, dom.tabDiscoverBtn, dom.tabSearchBtn, dom.tabWatchlistBtn];
     navTabs.forEach((tab, idx) => {
       tab.addEventListener('keydown', (e) => {
         if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
@@ -108,17 +241,50 @@
       if (e.key === 'Enter') handleSearch();
     });
 
-    // 彈窗關閉與鍵盤支援
-    modalDom.closeModal.addEventListener('click', closeDetailModal);
+    // 彈窗關閉（點擊背景遮罩或舞台空白處皆可關閉）
+    modalDom.closeModal.addEventListener('click', () => closeDetailModal());
     modalDom.modal.addEventListener('click', (e) => {
-      if (e.target === modalDom.modal) closeDetailModal();
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && isModalOpen()) {
+      if (e.target === modalDom.modal || e.target === modalDom.modalStage) {
         closeDetailModal();
       }
     });
+
+    // 全域鍵盤快捷鍵
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && isModalOpen()) {
+        closeDetailModal();
+        return;
+      }
+
+      if (isModalOpen() || isTypingElement(document.activeElement)) return;
+
+      if (e.key === '/') {
+        e.preventDefault();
+        switchMode('search');
+        dom.searchInput.focus();
+        dom.searchInput.select();
+      } else if (getCurrentMode() === 'browse') {
+        if (e.key === '[' || (e.altKey && e.key === 'ArrowLeft')) {
+          e.preventDefault();
+          stepSeason(-1);
+        } else if (e.key === ']' || (e.altKey && e.key === 'ArrowRight')) {
+          e.preventDefault();
+          stepSeason(1);
+        }
+      }
+    });
+
+    // 監聽手動修改網址 Hash
+    window.addEventListener('hashchange', () => {
+      if (isApplyingHash) return;
+      const parsed = parseAppHash();
+      if (parsed) applyHashState(parsed);
+    });
   };
+
+  // ============================================================================
+  // Bootstrap
+  // ============================================================================
 
   const bootstrap = async () => {
     try {
@@ -127,7 +293,7 @@
       renderSkeletonGrid(8);
       setStatusMessage('正在載入動畫資料庫...');
 
-      // OpenCC 非阻塞載入：不卡住 IndexedDB 快取首屏渲染
+      const initialHash = parseAppHash();
       const openCCPromise = initOpenCC();
 
       const { data: dbPayload } = await loadAnimeDatabase({
@@ -136,9 +302,17 @@
         },
       });
 
-      setAnimeDatabase(dbPayload);
+      const initialSeasonOverride =
+        initialHash?.mode === 'browse' && initialHash.year && initialHash.month
+          ? { year: initialHash.year, month: initialHash.month }
+          : null;
 
-      // 若 OpenCC 稍後才載入完成，自動補刷當前可見卡片文字
+      setAnimeDatabase(dbPayload, { initialSeasonOverride });
+
+      if (initialHash && initialHash.mode !== 'browse') {
+        applyHashState(initialHash);
+      }
+
       openCCPromise.then((ready) => {
         if (ready) refreshTitlesAfterOpenCC();
       });

@@ -55,10 +55,6 @@
     throw lastError ?? new Error('無法載入動畫資料庫');
   };
 
-  /**
-   * Stale-While-Revalidate (SWR) 資料庫載入：
-   * 若 IndexedDB 有快取立即回傳秒開；超過 24 小時則背景更新
-   */
   const loadAnimeDatabase = async ({ onBackgroundUpdate, signal } = {}) => {
     const cached = await getCachedDatabase();
     if (cached && Array.isArray(cached.items) && cached.items.length > 0) {
@@ -82,7 +78,7 @@
     }
 
     const fresh = await fetchAnimeDatabase({ signal });
-    setCachedDatabase(fresh); // 非阻塞寫入 IndexedDB
+    setCachedDatabase(fresh);
     return { data: fresh, fromCache: false };
   };
 
@@ -155,7 +151,6 @@
         needsTranslation: resolved.translationFailed,
       };
 
-      // 翻譯/維基查詢若失敗，絕不寫入長期快取，避免污染為半轉換或錯誤文字
       if (!resolved.translationFailed) {
         setCachedSubject(task.id, completed);
       }
@@ -207,7 +202,6 @@
           task.callback(data);
         }
       } else {
-        // 先回傳海報、評分、標籤等資料，不讓維基/翻譯阻塞海報顯示
         if (isTaskActive(task)) {
           task.callback(data);
         }
@@ -271,18 +265,6 @@
     }
   };
 
-  const unqueueSubjectDetails = (task) => {
-    if (!task) return;
-    task.cancelled = true;
-    const idx = apiQueue.indexOf(task);
-    if (idx !== -1) {
-      apiQueue.splice(idx, 1);
-    }
-  };
-
-  /**
-   * 清空佇列並立即中止上一季所有進行中的 HTTP 請求
-   */
   const clearApiQueue = () => {
     queueGeneration += 1;
     apiQueue.length = 0;
@@ -292,7 +274,53 @@
   };
 
   // ============================================================================
-  // Direct Subject Detail & Search Requests
+  // Shared Bangumi Search/Discovery Mapper (Merges bangumi-data zh-Hant & Sites)
+  // ============================================================================
+
+  const mapBangumiSubjectEntry = (rawItem) => {
+    const store = window.NaniAnime.store;
+    const bgmId = String(rawItem.id);
+    const dbMatch = store?.getDbItemByBgmId?.(bgmId) ?? null;
+
+    const officialHant = dbMatch?.titleTranslate?.['zh-Hant']?.[0];
+    const traditionalTitle = toTraditional(officialHant || rawItem.name_cn || rawItem.name || '');
+    const begin = dbMatch?.begin || rawItem.date || '';
+
+    const mergedSites =
+      Array.isArray(dbMatch?.sites) && dbMatch.sites.length > 0
+        ? dbMatch.sites
+        : [{ site: 'bangumi', id: bgmId }];
+
+    const inferredType =
+      dbMatch?.type || store?.normalizeMediaType?.('', rawItem.platform) || 'tv';
+
+    const item = enrichAnimeItem({
+      title: rawItem.name ?? dbMatch?.title ?? traditionalTitle,
+      type: inferredType,
+      titleTranslate: {
+        'zh-Hant': officialHant ? [officialHant] : [traditionalTitle],
+      },
+      begin,
+      sites: mergedSites,
+    });
+
+    const previewDetails = normalizeSubjectData(rawItem, begin);
+    previewDetails.title = traditionalTitle;
+
+    const cached = getCachedSubject(bgmId);
+    if (cached && !cached.needsTranslation) {
+      return { item, previewDetails: cached };
+    }
+
+    if (!previewDetails.needsTranslation) {
+      setCachedSubject(bgmId, previewDetails);
+    }
+
+    return { item, previewDetails };
+  };
+
+  // ============================================================================
+  // Direct Subject Detail, Search, Full Season & Discovery Requests
   // ============================================================================
 
   const fetchSubjectDetailsLive = async (
@@ -303,7 +331,6 @@
     const key = String(id);
     let details;
 
-    // 若該條目正在佇列中抓取，直接共用 in-flight promise（避免重複發送）
     if (inFlightSubjects.has(key)) {
       details = await inFlightSubjects.get(key);
     } else {
@@ -341,23 +368,16 @@
     return data;
   };
 
-  /**
-   * 呼叫 Bangumi OpenAPI v0 搜尋動畫，並與 bangumi-data 索引合併補齊台灣繁中譯名與串流平台連結
-   */
   const searchAnimeSubjects = async (keyword, { signal } = {}) => {
     const res = await fetchWithTimeout(
       `${BGM_API_BASE}/search/subjects?limit=50`,
       {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           keyword,
           sort: 'match',
-          filter: {
-            type: [2],
-          },
+          filter: { type: [2] },
         }),
         signal,
       },
@@ -370,55 +390,145 @@
 
     const result = await res.json();
     const list = Array.isArray(result.data) ? result.data : [];
-    const store = window.NaniAnime.store;
+    return list.map(mapBangumiSubjectEntry);
+  };
 
-    return list.map((rawItem) => {
-      const bgmId = String(rawItem.id);
-      const dbMatch = store?.getDbItemByBgmId?.(bgmId) ?? null;
+  const getSeasonDateBounds = (year, month) => {
+    const startMonth = String(month).padStart(2, '0');
+    const nextMonthNum = month + 3;
+    const endYear = nextMonthNum > 12 ? year + 1 : year;
+    const endMonth = String(nextMonthNum > 12 ? nextMonthNum - 12 : nextMonthNum).padStart(2, '0');
+    return {
+      start: `${year}-${startMonth}-01`,
+      end: `${endYear}-${endMonth}-01`,
+    };
+  };
 
-      // 優先保留 bangumi-data 內的台灣官方 zh-Hant 譯名
-      const officialHant = dbMatch?.titleTranslate?.['zh-Hant']?.[0];
-      const traditionalTitle = toTraditional(officialHant || rawItem.name_cn || rawItem.name || '');
-      const begin = rawItem.date ?? dbMatch?.begin ?? '';
+  /**
+   * 撈取 Bangumi 官方完整該季條目（補齊老番、劇場版、OVA、非日系與超前新番）
+   */
+  const fetchSeasonCompleteFromBangumi = async (
+    year,
+    month,
+    { offset = 0, limit = 50, sort = 'heat', signal } = {}
+  ) => {
+    const { start, end } = getSeasonDateBounds(Number(year), Number(month));
+    const filter = {
+      type: [2],
+      air_date: [`>=${start}`, `<${end}`],
+    };
+    if (sort === 'rank') {
+      filter.rank = ['>0'];
+    }
 
-      const mergedSites = Array.isArray(dbMatch?.sites) && dbMatch.sites.length > 0
-        ? dbMatch.sites
-        : [{ site: 'bangumi', id: bgmId }];
+    const res = await fetchWithTimeout(
+      `${BGM_API_BASE}/search/subjects?limit=${limit}&offset=${offset}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          keyword: '',
+          sort,
+          filter,
+        }),
+        signal,
+      },
+      12000
+    );
 
-      const item = enrichAnimeItem({
-        title: rawItem.name ?? dbMatch?.title ?? traditionalTitle,
-        titleTranslate: {
-          'zh-Hant': officialHant ? [officialHant] : [traditionalTitle],
-        },
-        begin,
-        sites: mergedSites,
-      });
+    if (!res.ok) {
+      throw new Error(`無法載入完整季度資料 (HTTP ${res.status})`);
+    }
 
-      const previewDetails = normalizeSubjectData(rawItem, begin);
-      previewDetails.title = traditionalTitle;
+    const result = await res.json();
+    const list = Array.isArray(result.data) ? result.data : [];
+    const total = Number(result.total) || list.length;
 
-      const cached = getCachedSubject(bgmId);
-      if (cached && !cached.needsTranslation) {
-        return { item, previewDetails: cached };
-      }
+    return {
+      entries: list.map(mapBangumiSubjectEntry),
+      total,
+      hasMore: offset + list.length < total,
+    };
+  };
 
-      if (!previewDetails.needsTranslation) {
-        setCachedSubject(bgmId, previewDetails);
-      }
+  /**
+   * 「✨ 找番探索」模式查詢：依題材標籤、年代區間、評分門檻與排序探索高分動畫
+   */
+  const discoverAnimeSubjects = async ({
+    tags = [],
+    minRating = 0,
+    yearRange = '',
+    sort = 'heat',
+    offset = 0,
+    limit = 30,
+    signal,
+  } = {}) => {
+    const filter = { type: [2] };
 
-      return { item, previewDetails };
-    });
+    if (Array.isArray(tags) && tags.length > 0) {
+      filter.tag = tags;
+    }
+
+    if (Number(minRating) > 0) {
+      filter.rating = [`>=${Number(minRating)}`];
+    }
+
+    if (sort === 'rank') {
+      filter.rank = ['>0'];
+    }
+
+    const nowYear = new Date().getFullYear();
+    if (yearRange === 'recent3') {
+      filter.air_date = [`>=${nowYear - 2}-01-01`];
+    } else if (yearRange === '2020s') {
+      filter.air_date = ['>=2020-01-01', '<2030-01-01'];
+    } else if (yearRange === '2010s') {
+      filter.air_date = ['>=2010-01-01', '<2020-01-01'];
+    } else if (yearRange === '2000s') {
+      filter.air_date = ['>=2000-01-01', '<2010-01-01'];
+    } else if (yearRange === 'classic') {
+      filter.air_date = ['<2000-01-01'];
+    }
+
+    const res = await fetchWithTimeout(
+      `${BGM_API_BASE}/search/subjects?limit=${limit}&offset=${offset}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          keyword: '',
+          sort,
+          filter,
+        }),
+        signal,
+      },
+      12000
+    );
+
+    if (!res.ok) {
+      throw new Error(`探索請求失敗 (HTTP ${res.status})，請稍後再試。`);
+    }
+
+    const result = await res.json();
+    const list = Array.isArray(result.data) ? result.data : [];
+    const total = Number(result.total) || list.length;
+
+    return {
+      entries: list.map(mapBangumiSubjectEntry),
+      total,
+      hasMore: offset + list.length < total,
+    };
   };
 
   window.NaniAnime = window.NaniAnime || {};
   window.NaniAnime.api = {
-    fetchAnimeDatabase,
     loadAnimeDatabase,
     queueFetchSubjectDetails,
     prioritizeSubjectDetails,
-    unqueueSubjectDetails,
     clearApiQueue,
     fetchSubjectDetailsLive,
     searchAnimeSubjects,
+    fetchSeasonCompleteFromBangumi,
+    discoverAnimeSubjects,
   };
 })();

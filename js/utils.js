@@ -68,7 +68,6 @@
   // ============================================================================
 
   let converterCN = null;
-  let openCCReady = false;
   let openCCInitPromise = null;
 
   const createConverters = () => {
@@ -80,7 +79,6 @@
         console.warn('OpenCC twp 詞彙轉換不可用，改用 tw:', twpErr);
         converterCN = window.OpenCC.Converter({ from: 'cn', to: 'tw' });
       }
-      openCCReady = true;
       return true;
     } catch (e) {
       console.warn('OpenCC 初始化失敗:', e);
@@ -116,8 +114,6 @@
     return openCCInitPromise;
   };
 
-  const isOpenCCReady = () => openCCReady;
-
   /**
    * 將簡體中文轉為臺灣繁體中文（僅套用 cn -> twp，不套用 jp -> tw 避免誤改中文與混雜日文）
    */
@@ -134,17 +130,6 @@
   // ============================================================================
   // Paragraph Language Classifier & Bilingual Summary Splitter
   // ============================================================================
-
-  const hasJapaneseKana = (text) => {
-    if (!text || typeof text !== 'string') return false;
-    return /[\u3041-\u3096\u30A1-\u30FA]/.test(text);
-  };
-
-  const isNonChineseText = (text) => {
-    if (!text || typeof text !== 'string') return false;
-    const lang = classifyParagraph(text);
-    return lang !== 'zh';
-  };
 
   /**
    * 判定單一段落的語系：'zh' | 'ja' | 'ko' | 'en'
@@ -267,14 +252,6 @@
       return { chinesePart: cleaned, foreignPart: '', foreignLang: 'auto' };
     }
     return { chinesePart: '', foreignPart: cleaned, foreignLang: singleLang };
-  };
-
-  /**
-   * 判斷原始簡介是否需要進行維基百科備援或翻譯補齊
-   */
-  const needsSummaryTranslation = (rawSummaryText) => {
-    const { chinesePart } = splitSummarySegments(rawSummaryText);
-    return !chinesePart;
   };
 
   // ============================================================================
@@ -559,13 +536,16 @@
   };
 
   // ============================================================================
-  // Safe localStorage Cache (v8, 7-day TTL & Legacy Cleanup)
+  // Safe L1 Memory + localStorage Cache (v8, 7-day TTL & Legacy Cleanup)
   // ============================================================================
+
+  const memorySubjectCache = new Map();
 
   const isValidCacheId = (id) =>
     id !== null && id !== undefined && id !== '' && String(id) !== 'null';
 
   const cleanupCorruptCache = () => {
+    memorySubjectCache.clear();
     try {
       localStorage.removeItem(`${CACHE_PREFIX}null`);
       localStorage.removeItem(`${CACHE_PREFIX}undefined`);
@@ -586,19 +566,37 @@
 
   const getCachedSubject = (id) => {
     if (!isValidCacheId(id)) return null;
+    const strId = String(id);
+
+    if (memorySubjectCache.has(strId)) {
+      const memVal = memorySubjectCache.get(strId);
+      if (!memVal) return null;
+      if (memVal._cachedAt && Date.now() - memVal._cachedAt > CACHE_TTL_MS) {
+        memorySubjectCache.delete(strId);
+      } else {
+        return memVal;
+      }
+    }
+
     try {
-      const key = `${CACHE_PREFIX}${id}`;
+      const key = `${CACHE_PREFIX}${strId}`;
       const raw = localStorage.getItem(key);
-      if (!raw) return null;
+      if (!raw) {
+        memorySubjectCache.set(strId, null);
+        return null;
+      }
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object') {
         localStorage.removeItem(key);
+        memorySubjectCache.set(strId, null);
         return null;
       }
       if (parsed._cachedAt && Date.now() - parsed._cachedAt > CACHE_TTL_MS) {
         localStorage.removeItem(key);
+        memorySubjectCache.set(strId, null);
         return null;
       }
+      memorySubjectCache.set(strId, parsed);
       return parsed;
     } catch {
       return null;
@@ -630,8 +628,12 @@
 
   const setCachedSubject = (id, data) => {
     if (!isValidCacheId(id) || !data) return false;
-    const key = `${CACHE_PREFIX}${id}`;
-    const payload = JSON.stringify({ ...data, _cachedAt: Date.now() });
+    const strId = String(id);
+    const record = { ...data, _cachedAt: Date.now() };
+    memorySubjectCache.set(strId, record);
+
+    const key = `${CACHE_PREFIX}${strId}`;
+    const payload = JSON.stringify(record);
 
     try {
       localStorage.setItem(key, payload);
@@ -939,18 +941,9 @@
     PLACEHOLDER_IMAGE,
     SEASON_LIST,
     SEASON_NAMES,
-    ALLOWED_SITES,
     initOpenCC,
-    isOpenCCReady,
     toTraditional,
-    hasJapaneseKana,
-    isNonChineseText,
-    classifyParagraph,
-    splitSummarySegments,
-    needsSummaryTranslation,
     fetchWithTimeout,
-    fetchWikipediaZhTwSummary,
-    translateForeignText,
     resolveSummaryAndOriginal,
     cleanupCorruptCache,
     getCachedSubject,
@@ -960,7 +953,6 @@
     sanitizeExternalUrl,
     buildStreamingLinks,
     getCurrentYearAndQuarter,
-    parseBeginDate,
     enrichAnimeItem,
     getChineseTitle,
     normalizeSubjectData,

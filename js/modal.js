@@ -2,7 +2,7 @@
   'use strict';
 
   const { fetchSubjectDetailsLive } = window.NaniAnime.api;
-  const { getSiteMeta } = window.NaniAnime.store;
+  const { getSiteMeta, getWatchStatus, toggleWatchStatus } = window.NaniAnime.store;
   const {
     PLACEHOLDER_IMAGE,
     buildStreamingLinks,
@@ -14,11 +14,27 @@
   } = window.NaniAnime.utils;
 
   const containerEl = document.querySelector('.container');
+  const toastContainer = document.getElementById('toastContainer');
+
   const modalDom = {
     modal: document.getElementById('detailModal'),
+    modalStage: document.getElementById('modalStage'),
+    modalContent: document.getElementById('modalContent'),
+    modalBody: document.getElementById('modalBody'),
     closeModal: document.getElementById('closeModal'),
+    modalGalleryNav: document.getElementById('modalGalleryNav'),
+    modalPrevBtn: document.getElementById('modalPrevBtn'),
+    modalNextBtn: document.getElementById('modalNextBtn'),
+    modalSidePrevBtn: document.getElementById('modalSidePrevBtn'),
+    modalSideNextBtn: document.getElementById('modalSideNextBtn'),
+    modalRandomBtn: document.getElementById('modalRandomBtn'),
+    modalNavCounter: document.getElementById('modalNavCounter'),
     modalTitle: document.getElementById('modalTitle'),
+    modalCopyTitleBtn: document.getElementById('modalCopyTitleBtn'),
     modalSubtitle: document.getElementById('modalSubtitle'),
+    modalWatchActions: document.getElementById('modalWatchActions'),
+    modalPlanBtn: document.getElementById('modalPlanBtn'),
+    modalWatchedBtn: document.getElementById('modalWatchedBtn'),
     modalDate: document.getElementById('modalDate'),
     modalRating: document.getElementById('modalRating'),
     modalEps: document.getElementById('modalEps'),
@@ -36,8 +52,114 @@
   let activeModalController = null;
   let lastFocusedElement = null;
   let activePosterToken = 0;
+  let modalHistoryPushed = false;
+
+  // 當前彈窗狀態與連續翻閱回呼
+  let activeSnapshot = null;
+  let activeOnWatchChange = null;
+  let galleryState = null; // { index, total, onNavigate(nextIndex) }
+
+  // ============================================================================
+  // Toast & Clipboard Helpers
+  // ============================================================================
+
+  const showToast = (message, durationMs = 2000) => {
+    if (!toastContainer || !message) return;
+    const toast = document.createElement('div');
+    toast.className = 'toast';
+    toast.textContent = message;
+    toastContainer.replaceChildren(toast);
+
+    setTimeout(() => {
+      if (toast.parentNode === toastContainer) {
+        toast.remove();
+      }
+    }, durationMs);
+  };
+
+  const copyTextToClipboard = async (text, label = '片名') => {
+    const val = String(text || '').trim();
+    if (!val) return;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(val);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = val;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      showToast(`已複製${label}「${val}」`);
+    } catch {
+      showToast('無法複製，請手動選取文字');
+    }
+  };
+
+  // ============================================================================
+  // Rendering Helpers
+  // ============================================================================
 
   const isModalOpen = () => modalDom.modal.classList.contains('active');
+
+  const syncModalWatchButtons = (bgmId) => {
+    if (!modalDom.modalWatchActions) return;
+    if (!bgmId) {
+      modalDom.modalWatchActions.hidden = true;
+      return;
+    }
+
+    modalDom.modalWatchActions.hidden = false;
+    const status = getWatchStatus(bgmId);
+    const isPlan = status === 'plan';
+    const isWatched = status === 'watched';
+
+    modalDom.modalPlanBtn.classList.toggle('active-plan', isPlan);
+    modalDom.modalPlanBtn.setAttribute('aria-pressed', String(isPlan));
+    modalDom.modalPlanBtn.textContent = isPlan ? '★ 已列想看' : '☆ 加入想看';
+
+    modalDom.modalWatchedBtn.classList.toggle('active-watched', isWatched);
+    modalDom.modalWatchedBtn.setAttribute('aria-pressed', String(isWatched));
+    modalDom.modalWatchedBtn.textContent = isWatched ? '✅ 已看過' : '✓ 標記已看過';
+  };
+
+  const syncGalleryNav = () => {
+    if (!modalDom.modalGalleryNav) return;
+    const showNav = Boolean(galleryState && galleryState.total > 1);
+    modalDom.modalGalleryNav.hidden = !showNav;
+    if (modalDom.modalSidePrevBtn) modalDom.modalSidePrevBtn.hidden = !showNav;
+    if (modalDom.modalSideNextBtn) modalDom.modalSideNextBtn.hidden = !showNav;
+    if (!showNav) return;
+
+    const atStart = galleryState.index <= 0;
+    const atEnd = galleryState.index >= galleryState.total - 1;
+    modalDom.modalNavCounter.textContent = `${galleryState.index + 1} / ${galleryState.total}`;
+    modalDom.modalPrevBtn.disabled = atStart;
+    modalDom.modalNextBtn.disabled = atEnd;
+    if (modalDom.modalSidePrevBtn) modalDom.modalSidePrevBtn.disabled = atStart;
+    if (modalDom.modalSideNextBtn) modalDom.modalSideNextBtn.disabled = atEnd;
+  };
+
+  const navigateGallery = (delta) => {
+    if (!galleryState || typeof galleryState.onNavigate !== 'function') return;
+    const targetIdx = galleryState.index + delta;
+    if (targetIdx < 0 || targetIdx >= galleryState.total) return;
+    galleryState.onNavigate(targetIdx);
+  };
+
+  const navigateRandom = () => {
+    if (!galleryState || galleryState.total <= 1 || typeof galleryState.onNavigate !== 'function') {
+      return;
+    }
+    let nextIdx = galleryState.index;
+    for (let tries = 0; tries < 5 && nextIdx === galleryState.index; tries++) {
+      nextIdx = Math.floor(Math.random() * galleryState.total);
+    }
+    galleryState.onNavigate(nextIdx);
+  };
 
   const setSummarySourceBadge = (source) => {
     const el = modalDom.modalSummarySource;
@@ -157,9 +279,6 @@
     }
   };
 
-  /**
-   * 平滑替換高畫質海報：先保留既有縮圖不閃黑，待大圖載入完成才切換
-   */
   const upgradeModalPoster = (targetSrc) => {
     if (!targetSrc || targetSrc === PLACEHOLDER_IMAGE || modalDom.modalImg.src === targetSrc) {
       return;
@@ -223,7 +342,11 @@
     renderOriginalBlock(data.originalSummary);
   };
 
-  const closeDetailModal = () => {
+  // ============================================================================
+  // Open / Close Lifecycle & Browser Back Support
+  // ============================================================================
+
+  const closeDetailModal = ({ fromPopState = false } = {}) => {
     if (!isModalOpen()) return;
 
     activePosterToken += 1;
@@ -239,6 +362,23 @@
       containerEl.inert = false;
     }
 
+    galleryState = null;
+    activeSnapshot = null;
+    activeOnWatchChange = null;
+
+    if (modalHistoryPushed && !fromPopState) {
+      modalHistoryPushed = false;
+      try {
+        if (history.state?.naniModal) {
+          history.back();
+        }
+      } catch {
+        // ignore history restrictions
+      }
+    } else {
+      modalHistoryPushed = false;
+    }
+
     if (lastFocusedElement && typeof lastFocusedElement.focus === 'function') {
       lastFocusedElement.focus();
     }
@@ -250,10 +390,14 @@
     title = '',
     originalTitle = '',
     fallbackDate = '不詳',
+    type = '',
     fallbackDetails = null,
     fallbackImageSrc = '',
     sites = [],
     triggerElement = null,
+    gallery = null,
+    onWatchChange = null,
+    isGalleryStep = false,
   } = {}) => {
     if (activeModalController) {
       activeModalController.abort();
@@ -261,7 +405,25 @@
     }
     activePosterToken += 1;
 
-    lastFocusedElement = triggerElement ?? document.activeElement;
+    const alreadyOpen = isModalOpen();
+    if (!alreadyOpen) {
+      lastFocusedElement = triggerElement ?? document.activeElement;
+    }
+
+    activeSnapshot = bgmId
+      ? {
+          bgmId: String(bgmId),
+          title,
+          originalTitle,
+          begin: fallbackDate !== '不詳' ? fallbackDate : '',
+          type,
+          sites,
+        }
+      : null;
+    activeOnWatchChange = typeof onWatchChange === 'function' ? onWatchChange : null;
+    galleryState = gallery;
+    syncGalleryNav();
+    syncModalWatchButtons(bgmId);
 
     modalDom.modalTitle.textContent = title;
     modalDom.modalSubtitle.textContent = originalTitle;
@@ -278,13 +440,29 @@
     setSummarySourceBadge('none');
     renderOriginalBlock(null);
 
-    modalDom.modal.classList.add('active');
-    modalDom.modal.setAttribute('aria-hidden', 'false');
-    document.body.classList.add('modal-open');
-    if (containerEl) {
-      containerEl.inert = true;
+    if (modalDom.modalBody) {
+      modalDom.modalBody.scrollTop = 0;
     }
-    modalDom.closeModal.focus();
+
+    if (!alreadyOpen) {
+      modalDom.modal.classList.add('active');
+      modalDom.modal.setAttribute('aria-hidden', 'false');
+      document.body.classList.add('modal-open');
+      if (containerEl) {
+        containerEl.inert = true;
+      }
+      modalDom.closeModal.focus();
+
+      // 推入一筆彈窗狀態供手機/桌面返回鍵關閉彈窗（不改變網址）
+      if (!isGalleryStep) {
+        try {
+          history.pushState({ naniModal: true }, '', window.location.href);
+          modalHistoryPushed = true;
+        } catch {
+          modalHistoryPushed = false;
+        }
+      }
+    }
 
     if (!bgmId) {
       modalDom.modalSummary.textContent = '此動畫未關聯 Bangumi 條目，暫無詳細資料。';
@@ -346,11 +524,99 @@
     }
   };
 
+  // ============================================================================
+  // Internal Modal Interactive Bindings (Gallery, Copy, Watch Status, Swipe)
+  // ============================================================================
+
+  const toggleWatchWithToast = (snapshot, targetStatus) => {
+    const next = toggleWatchStatus(snapshot, targetStatus);
+    const label = snapshot?.title || '動畫';
+    if (next === 'plan') showToast(`⭐ 已加入想看「${label}」`);
+    else if (next === 'watched') showToast(`✅ 已標記看過「${label}」`);
+    else showToast(`已取消「${label}」的追番標記`);
+    return next;
+  };
+
+  const handleModalWatchToggle = (targetStatus) => {
+    if (!activeSnapshot) return;
+    const next = toggleWatchWithToast(activeSnapshot, targetStatus);
+    syncModalWatchButtons(activeSnapshot.bgmId);
+
+    if (activeOnWatchChange) {
+      activeOnWatchChange(activeSnapshot.bgmId, next);
+    }
+  };
+
+  modalDom.modalPrevBtn?.addEventListener('click', () => navigateGallery(-1));
+  modalDom.modalNextBtn?.addEventListener('click', () => navigateGallery(1));
+  modalDom.modalSidePrevBtn?.addEventListener('click', () => navigateGallery(-1));
+  modalDom.modalSideNextBtn?.addEventListener('click', () => navigateGallery(1));
+  modalDom.modalRandomBtn?.addEventListener('click', navigateRandom);
+
+  modalDom.modalCopyTitleBtn?.addEventListener('click', () => {
+    copyTextToClipboard(modalDom.modalTitle.textContent, '片名');
+  });
+
+  modalDom.modalSubtitle?.addEventListener('click', () => {
+    if (modalDom.modalSubtitle.textContent.trim()) {
+      copyTextToClipboard(modalDom.modalSubtitle.textContent, '原名');
+    }
+  });
+
+  modalDom.modalPlanBtn?.addEventListener('click', () => handleModalWatchToggle('plan'));
+  modalDom.modalWatchedBtn?.addEventListener('click', () => handleModalWatchToggle('watched'));
+
+  // 手機左右滑動切換上一部 / 下一部
+  let touchStartX = 0;
+  let touchStartY = 0;
+  modalDom.modalContent?.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches.length !== 1) return;
+      touchStartX = e.touches[0].clientX;
+      touchStartY = e.touches[0].clientY;
+    },
+    { passive: true }
+  );
+  modalDom.modalContent?.addEventListener(
+    'touchend',
+    (e) => {
+      if (!galleryState || galleryState.total <= 1 || e.changedTouches.length !== 1) return;
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      const dy = e.changedTouches[0].clientY - touchStartY;
+      if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        navigateGallery(dx < 0 ? 1 : -1);
+      }
+    },
+    { passive: true }
+  );
+
+  // 彈窗開啟時支援左右方向鍵翻閱
+  document.addEventListener('keydown', (e) => {
+    if (!isModalOpen()) return;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      navigateGallery(-1);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      navigateGallery(1);
+    }
+  });
+
+  // 瀏覽器返回鍵關閉彈窗
+  window.addEventListener('popstate', () => {
+    if (isModalOpen()) {
+      closeDetailModal({ fromPopState: true });
+    }
+  });
+
   window.NaniAnime = window.NaniAnime || {};
   window.NaniAnime.modal = {
     dom: modalDom,
     isModalOpen,
     closeDetailModal,
     openDetailModal,
+    showToast,
+    toggleWatchWithToast,
   };
 })();
