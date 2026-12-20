@@ -108,25 +108,29 @@
 
   const isModalOpen = () => modalDom.modal.classList.contains('active');
 
+  const syncWatchActionButtons = (planBtn, watchedBtn, bgmId) => {
+    if (!planBtn || !watchedBtn) return;
+    const status = bgmId ? getWatchStatus(bgmId) : null;
+    const isPlan = status === 'plan';
+    const isWatched = status === 'watched';
+
+    planBtn.classList.toggle('active-plan', isPlan);
+    planBtn.setAttribute('aria-pressed', String(isPlan));
+    planBtn.textContent = isPlan ? '★ 已列想看' : '☆ 加入想看';
+
+    watchedBtn.classList.toggle('active-watched', isWatched);
+    watchedBtn.setAttribute('aria-pressed', String(isWatched));
+    watchedBtn.textContent = isWatched ? '✅ 已看過' : '✓ 標記已看過';
+  };
+
   const syncModalWatchButtons = (bgmId) => {
     if (!modalDom.modalWatchActions) return;
     if (!bgmId) {
       modalDom.modalWatchActions.hidden = true;
       return;
     }
-
     modalDom.modalWatchActions.hidden = false;
-    const status = getWatchStatus(bgmId);
-    const isPlan = status === 'plan';
-    const isWatched = status === 'watched';
-
-    modalDom.modalPlanBtn.classList.toggle('active-plan', isPlan);
-    modalDom.modalPlanBtn.setAttribute('aria-pressed', String(isPlan));
-    modalDom.modalPlanBtn.textContent = isPlan ? '★ 已列想看' : '☆ 加入想看';
-
-    modalDom.modalWatchedBtn.classList.toggle('active-watched', isWatched);
-    modalDom.modalWatchedBtn.setAttribute('aria-pressed', String(isWatched));
-    modalDom.modalWatchedBtn.textContent = isWatched ? '✅ 已看過' : '✓ 標記已看過';
+    syncWatchActionButtons(modalDom.modalPlanBtn, modalDom.modalWatchedBtn, bgmId);
   };
 
   const syncGalleryNav = () => {
@@ -694,6 +698,7 @@
     closeDetailModal,
     openDetailModal,
     showToast,
+    syncWatchActionButtons,
     toggleWatchWithToast,
   };
 })();

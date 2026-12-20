@@ -1006,6 +1006,39 @@
     return frag;
   };
 
+  /**
+   * 共用格式化動畫副標資訊（首播日／當地放送時刻 · 類型 · 話數，供卡片與精選卡共用）
+   */
+  const formatAnimeMeta = (
+    dateStr,
+    data,
+    item,
+    { showAirTime = false, includeRating = false } = {}
+  ) => {
+    const parts = [];
+    if (includeRating && typeof data?.rating === 'number' && data.rating > 0) {
+      parts.push(`★ ${data.rating.toFixed(1)}`);
+    }
+    if (showAirTime && item?._airTime) {
+      parts.push(`放送 ${item._airTime}`);
+    } else {
+      parts.push(`首播：${dateStr}`);
+    }
+    const typeLabel =
+      data?.platform && data.platform !== 'TV 動畫'
+        ? toTraditional(data.platform)
+        : item?.type && item.type !== 'tv'
+          ? String(item.type).toUpperCase()
+          : '';
+    if (typeLabel) parts.push(typeLabel);
+
+    const epsNum = Number(data?.eps);
+    if (Number.isFinite(epsNum) && epsNum > 0) {
+      parts.push(`${epsNum} 話`);
+    }
+    return parts.join(' · ');
+  };
+
   const getCurrentYearAndQuarter = () => {
     const now = new Date();
     return {
@@ -1179,6 +1212,7 @@
     sanitizeExternalUrl,
     buildStreamingLinks,
     createStreamingBadgesFragment,
+    formatAnimeMeta,
     getCurrentYearAndQuarter,
     enrichAnimeItem,
     getChineseTitle,

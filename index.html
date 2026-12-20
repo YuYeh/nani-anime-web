@@ -270,9 +270,10 @@
     <!-- 網格列表 -->
     <div class="anime-grid" id="animeGrid"></div>
 
-    <!-- 載入更多（完整片單／找番探索分頁用） -->
+    <!-- 載入更多（接續顯示）與頁碼切換（完整片單／找番探索／搜尋共用） -->
     <div class="load-more-wrap" id="loadMoreWrap" hidden>
-      <button type="button" class="step-btn load-more-btn" id="loadMoreBtn">載入更多動畫</button>
+      <button type="button" class="step-btn load-more-btn" id="loadMoreBtn" hidden>＋ 載入更多 (+60 部)</button>
+      <nav class="pagination-nav" id="paginationNav" aria-label="分頁切換" hidden></nav>
     </div>
 
     <!-- 列表底部快速換季與回頂部導覽 -->

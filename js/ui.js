@@ -42,6 +42,7 @@
     cleanupCorruptCache,
     createStreamingBadgesFragment,
     enrichAnimeItem,
+    formatAnimeMeta,
     getCachedSubject,
     getChineseTitle,
     getCurrentYearAndQuarter,
@@ -110,79 +111,28 @@
   // DOM Element References
   // ============================================================================
 
-  const dom = {
-    headerSubtitle: document.getElementById('headerSubtitle'),
-    stickySeasonBar: document.getElementById('stickySeasonBar'),
-    stickyPrevBtn: document.getElementById('stickyPrevBtn'),
-    stickySeasonLabel: document.getElementById('stickySeasonLabel'),
-    stickyNextBtn: document.getElementById('stickyNextBtn'),
-    stickyRandomBtn: document.getElementById('stickyRandomBtn'),
-    stickyTopBtn: document.getElementById('stickyTopBtn'),
-    tabBrowseBtn: document.getElementById('tabBrowseBtn'),
-    tabDiscoverBtn: document.getElementById('tabDiscoverBtn'),
-    tabSearchBtn: document.getElementById('tabSearchBtn'),
-    tabWatchlistBtn: document.getElementById('tabWatchlistBtn'),
-    watchlistCount: document.getElementById('watchlistCount'),
-    paneBrowse: document.getElementById('paneBrowse'),
-    paneDiscover: document.getElementById('paneDiscover'),
-    paneSearch: document.getElementById('paneSearch'),
-    paneWatchlist: document.getElementById('paneWatchlist'),
-    browseControls: document.getElementById('browseControls'),
-    yearPicker: document.getElementById('yearPicker'),
-    yearPickerBtn: document.getElementById('yearPickerBtn'),
-    yearPickerLabel: document.getElementById('yearPickerLabel'),
-    yearPickerPopover: document.getElementById('yearPickerPopover'),
-    decadeTabs: document.getElementById('decadeTabs'),
-    yearGrid: document.getElementById('yearGrid'),
-    yearOrderToggleBtn: document.getElementById('yearOrderToggleBtn'),
-    monthTabs: document.getElementById('monthTabs'),
-    prevSeasonBtn: document.getElementById('prevSeasonBtn'),
-    nextSeasonBtn: document.getElementById('nextSeasonBtn'),
-    currentSeasonBtn: document.getElementById('currentSeasonBtn'),
-    regionPills: document.getElementById('regionPills'),
-    mediaTypePills: document.getElementById('mediaTypePills'),
-    platformPills: document.getElementById('platformPills'),
-    quickFilterInput: document.getElementById('quickFilterInput'),
-    browseSortSelect: document.getElementById('browseSortSelect'),
-    browseViewToggle: document.getElementById('browseViewToggle'),
-    mobileColsToggleBtn: document.getElementById('mobileColsToggleBtn'),
-    completeCatalogToggle: document.getElementById('completeCatalogToggle'),
-    hideWatchedToggle: document.getElementById('hideWatchedToggle'),
-    multiSelectToggle: document.getElementById('multiSelectToggle'),
-    resetBrowseFiltersBtn: document.getElementById('resetBrowseFiltersBtn'),
-    browseRandomBtn: document.getElementById('browseRandomBtn'),
-    weekdayTabs: document.getElementById('weekdayTabs'),
-    discoverTagPills: document.getElementById('discoverTagPills'),
-    discoverRegion: document.getElementById('discoverRegion'),
-    discoverYearRange: document.getElementById('discoverYearRange'),
-    discoverMinRating: document.getElementById('discoverMinRating'),
-    discoverMediaType: document.getElementById('discoverMediaType'),
-    discoverSort: document.getElementById('discoverSort'),
-    discoverHideWatchedToggle: document.getElementById('discoverHideWatchedToggle'),
-    discoverMultiSelectToggle: document.getElementById('discoverMultiSelectToggle'),
-    discoverRandomBtn: document.getElementById('discoverRandomBtn'),
-    searchInput: document.getElementById('searchInput'),
-    searchClearBtn: document.getElementById('searchClearBtn'),
-    searchBtn: document.getElementById('searchBtn'),
-    searchHistory: document.getElementById('searchHistory'),
-    watchlistFilterPills: document.getElementById('watchlistFilterPills'),
-    wlCountAll: document.getElementById('wlCountAll'),
-    wlCountPlan: document.getElementById('wlCountPlan'),
-    wlCountWatched: document.getElementById('wlCountWatched'),
-    watchlistRandomBtn: document.getElementById('watchlistRandomBtn'),
-    exportWatchlistBtn: document.getElementById('exportWatchlistBtn'),
-    importWatchlistBtn: document.getElementById('importWatchlistBtn'),
-    importWatchlistFile: document.getElementById('importWatchlistFile'),
-    animeGrid: document.getElementById('animeGrid'),
-    statusMessage: document.getElementById('statusMessage'),
-    loadMoreWrap: document.getElementById('loadMoreWrap'),
-    loadMoreBtn: document.getElementById('loadMoreBtn'),
-    bottomSeasonNav: document.getElementById('bottomSeasonNav'),
-    bottomPrevSeasonBtn: document.getElementById('bottomPrevSeasonBtn'),
-    backToTopBtn: document.getElementById('backToTopBtn'),
-    bottomNextSeasonBtn: document.getElementById('bottomNextSeasonBtn'),
-    floatingTopBtn: document.getElementById('floatingTopBtn'),
-  };
+  const DOM_IDS = [
+    'headerSubtitle',
+    'stickySeasonBar', 'stickyPrevBtn', 'stickySeasonLabel', 'stickyNextBtn', 'stickyRandomBtn', 'stickyTopBtn',
+    'tabBrowseBtn', 'tabDiscoverBtn', 'tabSearchBtn', 'tabWatchlistBtn', 'watchlistCount',
+    'paneBrowse', 'paneDiscover', 'paneSearch', 'paneWatchlist',
+    'browseControls', 'yearPicker', 'yearPickerBtn', 'yearPickerLabel', 'yearPickerPopover',
+    'decadeTabs', 'yearGrid', 'yearOrderToggleBtn', 'monthTabs',
+    'prevSeasonBtn', 'nextSeasonBtn', 'currentSeasonBtn',
+    'regionPills', 'mediaTypePills', 'platformPills', 'quickFilterInput', 'browseSortSelect',
+    'browseViewToggle', 'mobileColsToggleBtn', 'completeCatalogToggle', 'hideWatchedToggle',
+    'multiSelectToggle', 'resetBrowseFiltersBtn', 'browseRandomBtn', 'weekdayTabs',
+    'discoverTagPills', 'discoverRegion', 'discoverYearRange', 'discoverMinRating',
+    'discoverMediaType', 'discoverSort', 'discoverHideWatchedToggle', 'discoverMultiSelectToggle',
+    'discoverRandomBtn',
+    'searchInput', 'searchClearBtn', 'searchBtn', 'searchHistory',
+    'watchlistFilterPills', 'wlCountAll', 'wlCountPlan', 'wlCountWatched',
+    'watchlistRandomBtn', 'exportWatchlistBtn', 'importWatchlistBtn', 'importWatchlistFile',
+    'animeGrid', 'statusMessage', 'loadMoreWrap', 'loadMoreBtn', 'paginationNav',
+    'bottomSeasonNav', 'bottomPrevSeasonBtn', 'backToTopBtn', 'bottomNextSeasonBtn',
+    'floatingTopBtn',
+  ];
+  const dom = Object.fromEntries(DOM_IDS.map((id) => [id, document.getElementById(id)]));
 
   // ============================================================================
   // View State
@@ -210,6 +160,7 @@
   let multiSelectEnabled = readBoolPref(PREF_MULTI_SELECT_KEY, false);
 
   // Per-season+region merged complete catalog LRU cache (max 15 seasons)
+  const PAGE_SIZE = 60;
   const MAX_SEASON_CACHE = 15;
   const completeSeasonCache = new Map();
   let seasonFetchController = null;
@@ -231,11 +182,20 @@
   let discoverMinRating = 7.5;
   let discoverMediaType = 'all';
   let discoverSort = 'heat';
-  let discoverState = { entries: [], offset: 0, total: 0, hasMore: false, loaded: false };
+  let discoverState = {
+    entries: [],
+    offset: 0,
+    total: 0,
+    hasMore: false,
+    startPage: 1,
+    endPage: 1,
+    loaded: false,
+  };
   let discoverController = null;
 
   // Search & Watchlist state
-  let lastSearchState = null; // { keyword, results, isLocalFallback }
+  let lastSearchState = null; // { keyword, results, total, hasMore, startPage, endPage, isLocalFallback }
+  let onSearchPageRequestCallback = null;
   let watchlistFilter = 'all';
 
   // Scroll restoration & gallery list
@@ -302,6 +262,124 @@
     onStateChangeCallback = typeof fn === 'function' ? fn : null;
   };
 
+  const setOnSearchPageRequest = (fn) => {
+    onSearchPageRequestCallback = typeof fn === 'function' ? fn : null;
+  };
+
+  const getLastSearchState = () => lastSearchState;
+
+  const hidePaginationBar = () => {
+    if (dom.loadMoreWrap) dom.loadMoreWrap.hidden = true;
+    if (dom.loadMoreBtn) dom.loadMoreBtn.hidden = true;
+    if (dom.paginationNav) {
+      dom.paginationNav.hidden = true;
+      dom.paginationNav.replaceChildren();
+    }
+  };
+
+  const formatPageRangeLabel = (startPage, endPage, totalPages) => {
+    if (totalPages <= 1) return '';
+    return startPage === endPage
+      ? `第 ${startPage} / ${totalPages} 頁`
+      : `第 ${startPage}～${endPage} / ${totalPages} 頁`;
+  };
+
+  /**
+   * 統一渲染底部「＋ 載入更多 (+60 部)」與「‹ 1 2 3 … › 頁碼跳轉」雙控制列
+   */
+  const renderPaginationBar = ({
+    startPage = 1,
+    endPage = 1,
+    totalItems = 0,
+    hasMore = false,
+    loadMoreLabel = '',
+    onPageSelect = null,
+    showPages = true,
+  } = {}) => {
+    if (!dom.loadMoreWrap) return;
+
+    const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
+    const showMoreBtn = Boolean(hasMore);
+    const showPageNav = Boolean(showPages && totalPages > 1 && typeof onPageSelect === 'function');
+
+    if (!showMoreBtn && !showPageNav) {
+      hidePaginationBar();
+      return;
+    }
+
+    dom.loadMoreWrap.hidden = false;
+
+    if (dom.loadMoreBtn) {
+      dom.loadMoreBtn.hidden = !showMoreBtn;
+      if (showMoreBtn) {
+        dom.loadMoreBtn.disabled = false;
+        dom.loadMoreBtn.textContent = loadMoreLabel || `＋ 載入更多 (+${PAGE_SIZE} 部)`;
+      }
+    }
+
+    if (dom.paginationNav) {
+      if (!showPageNav) {
+        dom.paginationNav.hidden = true;
+        dom.paginationNav.replaceChildren();
+        return;
+      }
+
+      const frag = document.createDocumentFragment();
+      const makeBtn = (label, targetPage, { disabled = false, active = false, ariaLabel = '' } = {}) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `page-btn${active ? ' active' : ''}`;
+        btn.textContent = label;
+        btn.disabled = disabled;
+        if (ariaLabel) btn.setAttribute('aria-label', ariaLabel);
+        if (active) btn.setAttribute('aria-current', 'page');
+        btn.addEventListener('click', () => {
+          if (disabled) return;
+          if (targetPage === startPage && targetPage === endPage) return;
+          onPageSelect(targetPage);
+        });
+        return btn;
+      };
+
+      frag.appendChild(
+        makeBtn('‹ 上一頁', Math.max(1, startPage - 1), {
+          disabled: startPage <= 1,
+          ariaLabel: '上一頁',
+        })
+      );
+
+      // 產生精簡頁碼列表（保留首頁、尾頁與目前頁前後各 1 頁）
+      const pageNums = new Set([1, totalPages]);
+      for (let p = Math.max(1, startPage - 1); p <= Math.min(totalPages, endPage + 1); p++) {
+        pageNums.add(p);
+      }
+      const sortedPages = [...pageNums].sort((a, b) => a - b);
+
+      let prevNum = 0;
+      sortedPages.forEach((p) => {
+        if (prevNum && p - prevNum > 1) {
+          const dots = document.createElement('span');
+          dots.className = 'page-ellipsis';
+          dots.textContent = '…';
+          frag.appendChild(dots);
+        }
+        const isInRange = p >= startPage && p <= endPage;
+        frag.appendChild(makeBtn(String(p), p, { active: isInRange }));
+        prevNum = p;
+      });
+
+      frag.appendChild(
+        makeBtn('下一頁 ›', Math.min(totalPages, endPage + 1), {
+          disabled: endPage >= totalPages,
+          ariaLabel: '下一頁',
+        })
+      );
+
+      dom.paginationNav.replaceChildren(frag);
+      dom.paginationNav.hidden = false;
+    }
+  };
+
   const notifyStateChange = () => {
     if (onStateChangeCallback) {
       onStateChangeCallback({
@@ -337,12 +415,16 @@
     dom.resetBrowseFiltersBtn.hidden = !hasActiveFilter;
   };
 
+  const setToggleState = (btn, active, label = null) => {
+    if (!btn) return;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+    if (label !== null) btn.textContent = label;
+  };
+
   const syncHideWatchedButtons = () => {
-    [dom.hideWatchedToggle, dom.discoverHideWatchedToggle].forEach((btn) => {
-      if (!btn) return;
-      btn.classList.toggle('active', hideWatched);
-      btn.setAttribute('aria-pressed', String(hideWatched));
-    });
+    setToggleState(dom.hideWatchedToggle, hideWatched);
+    setToggleState(dom.discoverHideWatchedToggle, hideWatched);
     syncResetBrowseFiltersBtn();
   };
 
@@ -354,32 +436,23 @@
     });
   };
 
-  const syncCompleteCatalogButton = () => {
-    if (!dom.completeCatalogToggle) return;
-    dom.completeCatalogToggle.classList.toggle('active', completeCatalogEnabled);
-    dom.completeCatalogToggle.setAttribute('aria-pressed', String(completeCatalogEnabled));
-  };
+  const syncCompleteCatalogButton = () => setToggleState(dom.completeCatalogToggle, completeCatalogEnabled);
 
   const syncYearOrderButton = () => {
-    if (!dom.yearOrderToggleBtn) return;
-    dom.yearOrderToggleBtn.textContent = yearOrder === 'asc' ? '↑ 舊→新' : '↓ 新→舊';
+    if (dom.yearOrderToggleBtn) {
+      dom.yearOrderToggleBtn.textContent = yearOrder === 'asc' ? '↑ 舊→新' : '↓ 新→舊';
+    }
   };
 
   const syncBrowseViewButton = () => {
-    if (!dom.browseViewToggle) return;
     const isWeekly = browseViewMode === 'weekly';
-    dom.browseViewToggle.classList.toggle('active', isWeekly);
-    dom.browseViewToggle.setAttribute('aria-pressed', String(isWeekly));
-    dom.browseViewToggle.textContent = isWeekly ? '⊞ 網格總覽' : '📆 週曆視角';
+    setToggleState(dom.browseViewToggle, isWeekly, isWeekly ? '⊞ 網格總覽' : '📆 週曆視角');
     if (dom.weekdayTabs) dom.weekdayTabs.hidden = !isWeekly;
   };
 
   const syncMobileColsButton = () => {
     dom.animeGrid?.classList.toggle('single-col', mobileSingleCol);
-    if (!dom.mobileColsToggleBtn) return;
-    dom.mobileColsToggleBtn.classList.toggle('active', mobileSingleCol);
-    dom.mobileColsToggleBtn.setAttribute('aria-pressed', String(mobileSingleCol));
-    dom.mobileColsToggleBtn.textContent = mobileSingleCol ? '⊞ 切換雙欄' : '▭ 單欄大圖';
+    setToggleState(dom.mobileColsToggleBtn, mobileSingleCol, mobileSingleCol ? '⊞ 切換雙欄' : '▭ 單欄大圖');
   };
 
   const updateStickySeasonBar = () => {
@@ -751,17 +824,21 @@
     }
   };
 
-  const selectSeason = (year, month, { silent = false } = {}) => {
-    const q = [1, 4, 7, 10].includes(Number(month)) ? Number(month) : 1;
+  const applySeasonChange = (year, month, { silent = false, scrollToTop = false, rebuildPicker = false } = {}) => {
     currentYear = Number(year);
-    currentMonth = q;
-    rebuildYearSelect();
+    currentMonth = Number(month);
+    if (rebuildPicker) rebuildYearSelect();
+    else syncYearPickerLabel();
     updateMonthStatuses();
     syncMonthButtonsActive();
-    if (currentMode === 'browse') {
-      renderBrowseResults();
-    }
+    if (currentMode === 'browse') renderBrowseResults();
     if (!silent) notifyStateChange();
+    if (scrollToTop) window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const selectSeason = (year, month, { silent = false } = {}) => {
+    const q = [1, 4, 7, 10].includes(Number(month)) ? Number(month) : 1;
+    applySeasonChange(year, q, { silent, rebuildPicker: true });
   };
 
   const handleYearChange = (newYear) => {
@@ -785,35 +862,12 @@
   const stepSeason = (direction, { scrollToTop = false } = {}) => {
     const { prev, next } = getAdjacentSeasons(currentYear, currentMonth);
     const target = direction < 0 ? prev : next;
-    if (!target) return;
-
-    currentYear = target.year;
-    currentMonth = target.month;
-    syncYearPickerLabel();
-    updateMonthStatuses();
-    syncMonthButtonsActive();
-    renderBrowseResults();
-    notifyStateChange();
-
-    if (scrollToTop) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
+    if (target) applySeasonChange(target.year, target.month, { scrollToTop });
   };
 
   const goToCurrentSeason = ({ scrollToTop = false } = {}) => {
     if (getAvailableSeasons().length === 0) return;
-
-    currentYear = resolvedTodaySeason.year;
-    currentMonth = resolvedTodaySeason.month;
-    syncYearPickerLabel();
-    updateMonthStatuses();
-    syncMonthButtonsActive();
-    renderBrowseResults();
-    notifyStateChange();
-
-    if (scrollToTop) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
+    applySeasonChange(resolvedTodaySeason.year, resolvedTodaySeason.month, { scrollToTop });
   };
 
   // ============================================================================
@@ -936,6 +990,36 @@
     }
   };
 
+  const captureScrollAnchor = (excludeBgmId = null) => {
+    const cards = dom.animeGrid?.querySelectorAll('.anime-card:not(.skeleton-card)');
+    if (!cards || cards.length === 0) return null;
+
+    let bestCard = null;
+    for (const card of cards) {
+      const id = card.dataset.bgmId;
+      if (!id || (excludeBgmId && id === String(excludeBgmId))) continue;
+      const rect = card.getBoundingClientRect();
+      if (rect.bottom > 60 && rect.top < window.innerHeight) {
+        bestCard = { id, top: rect.top };
+        break;
+      }
+    }
+    return bestCard;
+  };
+
+  const restoreScrollAnchor = (anchor) => {
+    if (!anchor?.id) return;
+    const cards = cardRegistry.get(anchor.id);
+    if (!cards || cards.size === 0) return;
+    const cardEl = cards.values().next().value;
+    if (!cardEl) return;
+    const newTop = cardEl.getBoundingClientRect().top;
+    const delta = newTop - anchor.top;
+    if (Math.abs(delta) > 2) {
+      window.scrollBy(0, delta);
+    }
+  };
+
   const handleGlobalWatchChange = (bgmId, nextStatus) => {
     syncWatchlistCounters();
 
@@ -946,12 +1030,16 @@
 
     spotlight.syncIfMatches(bgmId);
 
-    // 若開啟了「隱藏已看過」且標記為已看過，或正在「我的追番」頁籤，即時重繪清單
+    // 若開啟了「隱藏已看過」且標記為已看過，或正在「我的追番」頁籤，鎖定相鄰卡片錨點後重繪，避免畫面跑掉
     if (currentMode === 'watchlist') {
+      const anchor = captureScrollAnchor(bgmId);
       renderWatchlistResults();
+      restoreScrollAnchor(anchor);
     } else if (hideWatched && nextStatus === 'watched') {
+      const anchor = captureScrollAnchor(bgmId);
       if (currentMode === 'browse') renderBrowseGridFromMemory();
       else if (currentMode === 'discover') renderDiscoverGrid();
+      restoreScrollAnchor(anchor);
     }
   };
 
@@ -984,27 +1072,10 @@
     );
   };
 
-  const formatCardMeta = (dateStr, data, item) => {
-    const parts = [];
-    if (currentMode === 'browse' && browseViewMode === 'weekly' && item?._airTime) {
-      parts.push(`放送 ${item._airTime}`);
-    } else {
-      parts.push(`首播：${dateStr}`);
-    }
-    const typeLabel =
-      data?.platform && data.platform !== 'TV 動畫'
-        ? toTraditional(data.platform)
-        : item?.type && item.type !== 'tv'
-          ? String(item.type).toUpperCase()
-          : '';
-    if (typeLabel) parts.push(typeLabel);
-
-    const epsNum = Number(data?.eps);
-    if (Number.isFinite(epsNum) && epsNum > 0) {
-      parts.push(`${epsNum} 話`);
-    }
-    return parts.join(' · ');
-  };
+  const formatCardMeta = (dateStr, data, item) =>
+    formatAnimeMeta(dateStr, data, item, {
+      showAirTime: currentMode === 'browse' && browseViewMode === 'weekly',
+    });
 
   const createAnimeCard = (item, initialDetails = null, galleryIndex = -1, { deferNetwork = false } = {}) => {
     const card = document.createElement('div');
@@ -1018,6 +1089,7 @@
     const dateStr = item._dateStr ?? (item.begin ? item.begin.slice(0, 10) : '不詳');
     const bgmId = getItemBgmId(item);
 
+    if (bgmId) card.dataset.bgmId = bgmId;
     card.setAttribute('aria-label', `查看「${title}」詳細資訊`);
 
     // Image wrapper + watch status buttons + rating badge
@@ -1288,8 +1360,11 @@
       });
     }
 
-    // 僅在選中「日漫」或「全部地區」時合併 bangumi-data（確保純國漫／歐美專區不混入日漫）
-    if (includesJp) {
+    // 僅在第 1 頁且選中「日漫」或「全部地區」時合併 bangumi-data（跳到第 2 頁以後純粹呈現該頁條目）
+    const firstKeyCache = completeSeasonCache.get(getSeasonCacheKey(year, month, activeKeys[0]));
+    const isOnFirstPage = !firstKeyCache || (firstKeyCache.startPage ?? 1) === 1;
+
+    if (includesJp && isOnFirstPage) {
       const dbItems = getSeasonItems(year, month);
       dbItems.forEach((item, idx) => {
         const id = getItemBgmId(item);
@@ -1353,6 +1428,22 @@
       fragment.appendChild(createAnimeCard(item, previewDetails, idx, { deferNetwork }));
     });
     dom.animeGrid.replaceChildren(fragment);
+  };
+
+  /**
+   * 增量附加新卡片至網格尾端（載入更多時不重繪既有卡片，畫面完全不閃爍、不跑位）
+   */
+  const appendEntriesToGrid = (newEntries) => {
+    if (!Array.isArray(newEntries) || newEntries.length === 0) return;
+    const startIdx = currentRenderedEntries.length;
+    currentRenderedEntries.push(...newEntries);
+    currentRenderedOpeners.length = currentRenderedEntries.length;
+
+    const fragment = document.createDocumentFragment();
+    newEntries.forEach(({ item, previewDetails }, offsetIdx) => {
+      fragment.appendChild(createAnimeCard(item, previewDetails, startIdx + offsetIdx));
+    });
+    dom.animeGrid.appendChild(fragment);
   };
 
   const renderWeekdayTabs = (groups) => {
@@ -1491,11 +1582,13 @@
     let remainingTotal = 0;
     let anyHasMore = false;
     let totalApiCount = 0;
+    let singleCache = null;
 
     if (completeCatalogEnabled || includesNonJp) {
       activeKeys.forEach((rk) => {
         const cached = completeSeasonCache.get(getSeasonCacheKey(currentYear, currentMonth, rk));
         if (!cached) return;
+        if (activeKeys.length === 1) singleCache = cached;
         totalApiCount += cached.total || 0;
         if (cached.hasMore) {
           anyHasMore = true;
@@ -1504,38 +1597,52 @@
       });
     }
 
+    const totalPages = singleCache ? Math.max(1, Math.ceil((singleCache.total || 0) / PAGE_SIZE)) : 1;
+    const pageLabel = singleCache
+      ? formatPageRangeLabel(singleCache.startPage ?? 1, singleCache.endPage ?? 1, totalPages)
+      : '';
+    const pageHint = pageLabel ? ` · ${pageLabel}` : '';
     const totalHint =
       activeKeys.length === 1 && totalApiCount > rawMerged.length
-        ? `（Bangumi 該季${regionLabel}共 ${totalApiCount} 部，已載入 ${rawMerged.length} 部）`
+        ? `（Bangumi 該季${regionLabel}共 ${totalApiCount} 部）`
         : '';
     const filterNote =
       sorted.length !== rawMerged.length ? `，篩選後顯示 ${sorted.length} 部` : '';
     const loadingNote = isLoadingComplete ? ' · 正在補齊完整片單...' : '';
 
     setStatusMessage(
-      `${currentYear} 年 ${seasonName}季（${regionLabel}）：已收錄 ${rawMerged.length} 部${filterNote}${totalHint}${loadingNote}`
+      `${currentYear} 年 ${seasonName}季（${regionLabel}）：目前顯示 ${rawMerged.length} 部${filterNote}${pageHint}${totalHint}${loadingNote}`
     );
 
-    const canLoadMore = Boolean((completeCatalogEnabled || includesNonJp) && anyHasMore);
-    dom.loadMoreWrap.hidden = !canLoadMore;
-    if (canLoadMore) {
-      dom.loadMoreBtn.disabled = false;
-      dom.loadMoreBtn.textContent = `載入更多該季${regionLabel}條目（尚有約 ${remainingTotal} 部）`;
-    }
+    const canPaginate = Boolean(completeCatalogEnabled || includesNonJp);
+    renderPaginationBar({
+      startPage: singleCache?.startPage ?? 1,
+      endPage: singleCache?.endPage ?? 1,
+      totalItems: singleCache?.total ?? 0,
+      hasMore: canPaginate && anyHasMore,
+      loadMoreLabel: `＋ 載入更多 (+${PAGE_SIZE} 部，尚有約 ${remainingTotal} 部)`,
+      showPages: canPaginate && activeKeys.length === 1 && Boolean(singleCache),
+      onPageSelect: (page) => {
+        loadCompleteSeasonData({ targetPage: page });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      },
+    });
 
     updateSeasonStepButtons(true);
   };
 
-  const loadCompleteSeasonData = async ({ append = false } = {}) => {
+  const loadCompleteSeasonData = async ({ append = false, targetPage = null } = {}) => {
     const targetYear = currentYear;
     const targetMonth = currentMonth;
     const targetKeys = getActiveRegionKeys();
     const targetSig = targetKeys.join(',');
 
-    const keysToFetch = targetKeys.filter((rk) => {
-      const existing = completeSeasonCache.get(getSeasonCacheKey(targetYear, targetMonth, rk));
-      return append ? Boolean(existing?.hasMore) : !existing;
-    });
+    const keysToFetch = targetPage
+      ? targetKeys
+      : targetKeys.filter((rk) => {
+          const existing = completeSeasonCache.get(getSeasonCacheKey(targetYear, targetMonth, rk));
+          return append ? Boolean(existing?.hasMore) : !existing;
+        });
 
     if (keysToFetch.length === 0) {
       renderBrowseGridFromMemory();
@@ -1548,9 +1655,12 @@
     const controller = new AbortController();
     seasonFetchController = controller;
 
-    if (append && dom.loadMoreBtn) {
+    if (targetPage) {
+      renderSkeletonGrid(8);
+      setStatusMessage(`正在載入第 ${targetPage} 頁動畫...`);
+    } else if (append && dom.loadMoreBtn) {
       dom.loadMoreBtn.disabled = true;
-      dom.loadMoreBtn.textContent = '正在載入更多...';
+      dom.loadMoreBtn.textContent = `正在載入 +${PAGE_SIZE} 部...`;
     }
 
     try {
@@ -1558,15 +1668,19 @@
         keysToFetch.map(async (rk) => {
           const cacheKey = getSeasonCacheKey(targetYear, targetMonth, rk);
           const existing = completeSeasonCache.get(cacheKey);
-          const offset = append && existing ? existing.offset : 0;
+          const offset = targetPage
+            ? (targetPage - 1) * PAGE_SIZE
+            : append && existing
+              ? existing.offset
+              : 0;
           const res = await fetchSeasonCompleteFromBangumi(targetYear, targetMonth, {
             offset,
-            limit: 50,
+            batchSize: PAGE_SIZE,
             sort: 'heat',
             region: rk,
             signal: controller.signal,
           });
-          return { cacheKey, existing, offset, res };
+          return { cacheKey, existing, res };
         })
       );
 
@@ -1579,17 +1693,34 @@
         return;
       }
 
-      results.forEach(({ cacheKey, existing, offset, res }) => {
-        const prevEntries = append && existing ? existing.entries : [];
-        setSeasonCacheEntry(cacheKey, {
-          entries: [...prevEntries, ...res.entries],
-          offset: offset + res.entries.length,
-          total: res.total,
-          hasMore: res.hasMore,
-        });
+      results.forEach(({ cacheKey, existing, res }) => {
+        if (targetPage) {
+          setSeasonCacheEntry(cacheKey, {
+            entries: res.entries,
+            offset: res.nextOffset,
+            total: res.total,
+            hasMore: res.hasMore,
+            startPage: targetPage,
+            endPage: targetPage,
+          });
+        } else {
+          const prevEntries = append && existing ? existing.entries : [];
+          const prevStart = append && existing ? existing.startPage ?? 1 : 1;
+          const nextEnd = append && existing ? (existing.endPage ?? 1) + 1 : 1;
+          setSeasonCacheEntry(cacheKey, {
+            entries: [...prevEntries, ...res.entries],
+            offset: res.nextOffset,
+            total: res.total,
+            hasMore: res.hasMore,
+            startPage: prevStart,
+            endPage: nextEnd,
+          });
+        }
       });
 
+      const anchor = append && !targetPage ? captureScrollAnchor() : null;
       renderBrowseGridFromMemory();
+      if (anchor) restoreScrollAnchor(anchor);
     } catch (err) {
       if (controller.signal.aborted) return;
       console.warn('完整片單補齊失敗（保留既有清單）:', err);
@@ -1632,57 +1763,90 @@
   // Discover Mode (✨ 找番探索：題材 + 年代 + 評分 + 隱藏已看過 + 隨機抽番)
   // ============================================================================
 
-  const renderDiscoverGrid = () => {
-    const filtered = filterEntryList(discoverState.entries, {
-      mediaType: discoverMediaType,
-      hideWatched,
-    });
+  const renderDiscoverGrid = ({ appendedEntries = null } = {}) => {
+    const isIncremental = Array.isArray(appendedEntries) && currentRenderedEntries.length > 0;
+    let visibleCount = 0;
 
-    if (filtered.length === 0) {
-      clearApiQueue();
-      disconnectCardObserver();
-      currentRenderedOpeners = [];
-      dom.animeGrid.replaceChildren();
+    if (isIncremental) {
+      const filteredNew = filterEntryList(appendedEntries, {
+        mediaType: discoverMediaType,
+        hideWatched,
+      });
+      appendEntriesToGrid(filteredNew);
+      visibleCount = currentRenderedEntries.length;
+    } else {
+      const filtered = filterEntryList(discoverState.entries, {
+        mediaType: discoverMediaType,
+        hideWatched,
+      });
+      visibleCount = filtered.length;
+      if (visibleCount > 0) {
+        renderEntryGrid(filtered);
+      } else {
+        clearApiQueue();
+        disconnectCardObserver();
+        currentRenderedEntries = [];
+        currentRenderedOpeners = [];
+        dom.animeGrid.replaceChildren();
+      }
+    }
+
+    const totalPages = Math.max(1, Math.ceil((discoverState.total || 0) / PAGE_SIZE));
+    const pageLabel = formatPageRangeLabel(discoverState.startPage, discoverState.endPage, totalPages);
+    const pageHint = pageLabel ? ` · ${pageLabel}` : '';
+
+    if (visibleCount === 0) {
       setStatusMessage(
         discoverState.entries.length > 0
           ? '目前篩選條件（如隱藏已看過／類型）下無符合項目，可嘗試載入更多或放寬條件。'
           : '找不到符合條件的動畫，請嘗試調整題材或評分門檻。'
       );
     } else {
-      renderEntryGrid(filtered);
       const regionText = REGION_LABELS[discoverRegion] ?? '日漫';
       const tagText =
         discoverTags.size > 0
           ? `題材「${[...discoverTags].map((t) => toTraditional(t)).join(' + ')}」`
           : '全題材';
       setStatusMessage(
-        `✨ 找番探索（${regionText} · ${tagText}）：共找到 ${discoverState.total.toLocaleString()} 部，目前顯示 ${filtered.length} 部`
+        `✨ 找番探索（${regionText} · ${tagText}）：共找到 ${discoverState.total.toLocaleString()} 部，目前顯示 ${visibleCount} 部${pageHint}`
       );
     }
 
     dom.bottomSeasonNav.hidden = true;
-    dom.loadMoreWrap.hidden = !discoverState.hasMore;
-    if (discoverState.hasMore) {
-      dom.loadMoreBtn.disabled = false;
-      dom.loadMoreBtn.textContent = '載入更多推薦動畫';
-    }
+    const remaining = Math.max(0, discoverState.total - discoverState.offset);
+    renderPaginationBar({
+      startPage: discoverState.startPage,
+      endPage: discoverState.endPage,
+      totalItems: discoverState.total,
+      hasMore: discoverState.hasMore,
+      loadMoreLabel: `＋ 載入更多 (+${PAGE_SIZE} 部，尚有約 ${remaining.toLocaleString()} 部)`,
+      showPages: true,
+      onPageSelect: (page) => {
+        runDiscoverQuery({ targetPage: page });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      },
+    });
     updateStickySeasonBar();
   };
 
-  const runDiscoverQuery = async ({ append = false } = {}) => {
+  const runDiscoverQuery = async ({ append = false, targetPage = null } = {}) => {
     if (discoverController) {
       discoverController.abort();
     }
     const controller = new AbortController();
     discoverController = controller;
 
-    const offset = append ? discoverState.offset : 0;
+    const offset = targetPage
+      ? (targetPage - 1) * PAGE_SIZE
+      : append
+        ? discoverState.offset
+        : 0;
     if (!append) {
       renderSkeletonGrid(8);
-      setStatusMessage('✨ 正在探索高分動畫...');
+      setStatusMessage(targetPage ? `✨ 正在載入第 ${targetPage} 頁推薦動畫...` : '✨ 正在探索高分動畫...');
     } else if (dom.loadMoreBtn) {
       dom.loadMoreBtn.disabled = true;
-      dom.loadMoreBtn.textContent = '載入中...';
+      dom.loadMoreBtn.textContent = `正在載入 +${PAGE_SIZE} 部...`;
     }
 
     try {
@@ -1693,28 +1857,42 @@
         sort: discoverSort,
         region: discoverRegion,
         offset,
-        limit: 30,
+        batchSize: PAGE_SIZE,
         signal: controller.signal,
       });
 
       if (controller.signal.aborted || currentMode !== 'discover') return;
 
-      const prevEntries = append ? discoverState.entries : [];
-      discoverState = {
-        entries: [...prevEntries, ...res.entries],
-        offset: offset + res.entries.length,
-        total: res.total,
-        hasMore: res.hasMore,
-        loaded: true,
-      };
+      if (targetPage) {
+        discoverState = {
+          entries: res.entries,
+          offset: res.nextOffset,
+          total: res.total,
+          hasMore: res.hasMore,
+          startPage: targetPage,
+          endPage: targetPage,
+          loaded: true,
+        };
+      } else {
+        const prevEntries = append ? discoverState.entries : [];
+        discoverState = {
+          entries: [...prevEntries, ...res.entries],
+          offset: res.nextOffset,
+          total: res.total,
+          hasMore: res.hasMore,
+          startPage: append ? discoverState.startPage : 1,
+          endPage: append ? discoverState.endPage + 1 : 1,
+          loaded: true,
+        };
+      }
 
-      renderDiscoverGrid();
+      renderDiscoverGrid({ appendedEntries: append && !targetPage ? res.entries : null });
     } catch (err) {
       if (controller.signal.aborted) return;
       console.error('找番探索失敗:', err);
       dom.animeGrid.replaceChildren();
       setStatusMessage(`探索失敗：${err.message}`);
-      dom.loadMoreWrap.hidden = true;
+      hidePaginationBar();
     } finally {
       if (discoverController === controller) {
         discoverController = null;
@@ -1726,10 +1904,29 @@
   // Search & Watchlist Modes
   // ============================================================================
 
-  const renderSearchResults = (keyword, results, { isLocalFallback = false } = {}) => {
-    lastSearchState = { keyword, results, isLocalFallback };
+  const renderSearchResults = (
+    keyword,
+    results,
+    {
+      isLocalFallback = false,
+      total = null,
+      hasMore = false,
+      startPage = 1,
+      endPage = 1,
+      appendedEntries = null,
+    } = {}
+  ) => {
+    const resolvedTotal = total ?? (Array.isArray(results) ? results.length : 0);
+    lastSearchState = {
+      keyword,
+      results,
+      total: resolvedTotal,
+      hasMore,
+      startPage,
+      endPage,
+      isLocalFallback,
+    };
     dom.bottomSeasonNav.hidden = true;
-    dom.loadMoreWrap.hidden = true;
     addSearchHistory(keyword);
     renderSearchHistory();
     syncSearchClearBtn();
@@ -1739,13 +1936,42 @@
       disconnectCardObserver();
       currentRenderedOpeners = [];
       dom.animeGrid.replaceChildren();
+      hidePaginationBar();
       setStatusMessage(`找不到與「${keyword}」符合的動畫。`);
       return;
     }
 
+    const totalPages = Math.max(1, Math.ceil(resolvedTotal / PAGE_SIZE));
+    const pageLabel = formatPageRangeLabel(startPage, endPage, totalPages);
+    const pageHint = pageLabel ? ` · ${pageLabel}` : '';
     const fallbackHint = isLocalFallback ? '（API 忙碌，已自動切換為本機資料庫搜尋）' : '';
-    setStatusMessage(`「${keyword}」找到 ${results.length} 筆搜尋結果${fallbackHint}：`);
-    renderEntryGrid(results);
+    const totalHint =
+      resolvedTotal > results.length ? `（共找到 ${resolvedTotal.toLocaleString()} 筆）` : '';
+
+    setStatusMessage(
+      `「${keyword}」目前顯示 ${results.length} 筆搜尋結果${totalHint}${pageHint}${fallbackHint}：`
+    );
+    if (Array.isArray(appendedEntries) && currentRenderedEntries.length > 0) {
+      appendEntriesToGrid(appendedEntries);
+    } else {
+      renderEntryGrid(results);
+    }
+
+    const remaining = Math.max(0, resolvedTotal - endPage * PAGE_SIZE);
+    renderPaginationBar({
+      startPage,
+      endPage,
+      totalItems: resolvedTotal,
+      hasMore: !isLocalFallback && hasMore,
+      loadMoreLabel: `＋ 載入更多 (+${PAGE_SIZE} 部，尚有約 ${remaining.toLocaleString()} 部)`,
+      showPages: !isLocalFallback && totalPages > 1,
+      onPageSelect: (page) => {
+        if (onSearchPageRequestCallback) {
+          onSearchPageRequestCallback({ page, append: false });
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      },
+    });
     notifyStateChange();
   };
 
@@ -1882,6 +2108,10 @@
         syncSearchClearBtn();
         renderSearchResults(lastSearchState.keyword, lastSearchState.results, {
           isLocalFallback: lastSearchState.isLocalFallback,
+          total: lastSearchState.total,
+          hasMore: lastSearchState.hasMore,
+          startPage: lastSearchState.startPage,
+          endPage: lastSearchState.endPage,
         });
       } else {
         clearGrid();
@@ -2242,10 +2472,13 @@
       runDiscoverQuery({ append: false });
     });
 
-    // 載入更多按鈕（完整片單／找番探索共用）
+    // 載入更多按鈕（完整片單／找番探索／搜尋共用）
     dom.loadMoreBtn?.addEventListener('click', () => {
       if (currentMode === 'browse') loadCompleteSeasonData({ append: true });
       else if (currentMode === 'discover') runDiscoverQuery({ append: true });
+      else if (currentMode === 'search' && onSearchPageRequestCallback && lastSearchState) {
+        onSearchPageRequestCallback({ page: lastSearchState.endPage + 1, append: true });
+      }
     });
 
     // 我的追番匯出／匯入 JSON
@@ -2305,7 +2538,9 @@
     setStatusMessage,
     getCurrentMode,
     getLastSearchKeyword,
+    getLastSearchState,
     setOnStateChange,
+    setOnSearchPageRequest,
     initUI,
     bindInternalControlEvents,
     setAnimeDatabase,

@@ -19,6 +19,8 @@
   ];
 
   const BGM_API_BASE = 'https://api.bgm.tv/v0';
+  const BGM_PAGE_MAX = 20; // Bangumi /v0/search/subjects 單次上限
+  const DEFAULT_BATCH_SIZE = 60;
   const DB_STALE_MS = 24 * 60 * 60 * 1000; // 24 小時背景更新檢查
 
   const MAX_CONCURRENT_REQUESTS = 5;
@@ -181,6 +183,7 @@
 
   const processTask = async (task) => {
     const { signal } = queueAbortController;
+    let didNetwork = false;
 
     try {
       const cached = getCachedSubject(task.id);
@@ -191,6 +194,7 @@
         return;
       }
 
+      didNetwork = true;
       if (task.existingData) {
         await translateInBackground(task, task.existingData, signal);
         return;
@@ -219,10 +223,16 @@
         task.callback(null);
       }
     } finally {
-      setTimeout(() => {
+      const release = () => {
         activeWorkers = Math.max(0, activeWorkers - 1);
         runNextWorker();
-      }, REQUEST_GAP_MS);
+      };
+      // 命中快取免等節流延遲，僅在實際發出網路請求後套用間隔
+      if (didNetwork) {
+        setTimeout(release, REQUEST_GAP_MS);
+      } else {
+        release();
+      }
     }
   };
 
@@ -364,29 +374,87 @@
     return data;
   };
 
-  const searchAnimeSubjects = async (keyword, { signal } = {}) => {
-    const res = await fetchWithTimeout(
-      `${BGM_API_BASE}/search/subjects?limit=50`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          keyword,
-          sort: 'match',
-          filter: { type: [2] },
-        }),
-        signal,
-      },
-      12000
-    );
+  /**
+   * 批次並行查詢 Bangumi /v0/search/subjects（突破單次 20 筆上限，一次帶回 60 筆且不發空請求）
+   */
+  const fetchBangumiSearchBatch = async (
+    payload,
+    { offset = 0, batchSize = DEFAULT_BATCH_SIZE, signal } = {}
+  ) => {
+    const fetchPage = async (pageOffset) => {
+      const res = await fetchWithTimeout(
+        `${BGM_API_BASE}/search/subjects?limit=${BGM_PAGE_MAX}&offset=${pageOffset}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal,
+        },
+        12000
+      );
+      if (!res.ok) {
+        throw new Error(`API 請求失敗 (HTTP ${res.status})，請稍後再試。`);
+      }
+      return res.json();
+    };
 
-    if (!res.ok) {
-      throw new Error('API 請求失敗，可能搜尋過於頻繁，請稍後再試。');
+    const firstRes = await fetchPage(offset);
+    const firstList = Array.isArray(firstRes.data) ? firstRes.data : [];
+    const total = Number(firstRes.total) || firstList.length;
+
+    const targetEnd = Math.min(total, offset + batchSize);
+    const extraOffsets = [];
+    for (let nextOff = offset + BGM_PAGE_MAX; nextOff < targetEnd; nextOff += BGM_PAGE_MAX) {
+      extraOffsets.push(nextOff);
     }
 
-    const result = await res.json();
-    const list = Array.isArray(result.data) ? result.data : [];
-    return list.map(mapBangumiSubjectEntry);
+    let combinedRaw = [...firstList];
+    if (extraOffsets.length > 0 && firstList.length > 0) {
+      const extraResults = await Promise.all(
+        extraOffsets.map((off) =>
+          fetchPage(off).catch((err) => {
+            if (err?.name === 'AbortError' && signal?.aborted) throw err;
+            console.warn(`分頁 offset=${off} 載入略過:`, err);
+            return { data: [] };
+          })
+        )
+      );
+      extraResults.forEach((r) => {
+        if (Array.isArray(r?.data)) combinedRaw.push(...r.data);
+      });
+    }
+
+    // 依條目 ID 去重，避免分頁邊界變動造成重複卡片
+    const seen = new Set();
+    const dedupedRaw = [];
+    for (const rawItem of combinedRaw) {
+      const id = rawItem?.id != null ? String(rawItem.id) : '';
+      if (id && seen.has(id)) continue;
+      if (id) seen.add(id);
+      dedupedRaw.push(rawItem);
+    }
+
+    const nextOffset = Math.min(total, offset + batchSize);
+    return {
+      entries: dedupedRaw.map(mapBangumiSubjectEntry),
+      total,
+      nextOffset,
+      hasMore: nextOffset < total && dedupedRaw.length > 0,
+    };
+  };
+
+  const searchAnimeSubjects = async (
+    keyword,
+    { offset = 0, batchSize = DEFAULT_BATCH_SIZE, signal } = {}
+  ) => {
+    return fetchBangumiSearchBatch(
+      {
+        keyword,
+        sort: 'match',
+        filter: { type: [2] },
+      },
+      { offset, batchSize, signal }
+    );
   };
 
   const getSeasonDateBounds = (year, month) => {
@@ -408,12 +476,12 @@
   };
 
   /**
-   * 撈取 Bangumi 官方完整該季條目（支援地區標籤：日漫／國漫／歐美／全部）
+   * 撈取 Bangumi 官方完整該季條目（單次並行載入 60 筆，支援地區標籤）
    */
   const fetchSeasonCompleteFromBangumi = async (
     year,
     month,
-    { offset = 0, limit = 50, sort = 'heat', region = 'jp', signal } = {}
+    { offset = 0, batchSize = DEFAULT_BATCH_SIZE, sort = 'heat', region = 'jp', signal } = {}
   ) => {
     const { start, end } = getSeasonDateBounds(Number(year), Number(month));
     const filter = {
@@ -428,38 +496,11 @@
       filter.rank = ['>0'];
     }
 
-    const res = await fetchWithTimeout(
-      `${BGM_API_BASE}/search/subjects?limit=${limit}&offset=${offset}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          keyword: '',
-          sort,
-          filter,
-        }),
-        signal,
-      },
-      12000
-    );
-
-    if (!res.ok) {
-      throw new Error(`無法載入完整季度資料 (HTTP ${res.status})`);
-    }
-
-    const result = await res.json();
-    const list = Array.isArray(result.data) ? result.data : [];
-    const total = Number(result.total) || list.length;
-
-    return {
-      entries: list.map(mapBangumiSubjectEntry),
-      total,
-      hasMore: offset + list.length < total,
-    };
+    return fetchBangumiSearchBatch({ keyword: '', sort, filter }, { offset, batchSize, signal });
   };
 
   /**
-   * 「✨ 找番探索」模式查詢：依地區、題材標籤、年代區間、評分門檻與排序探索高分動畫
+   * 「✨ 找番探索」模式查詢（單次並行載入 60 筆）
    */
   const discoverAnimeSubjects = async ({
     tags = [],
@@ -468,7 +509,7 @@
     sort = 'heat',
     region = 'jp',
     offset = 0,
-    limit = 30,
+    batchSize = DEFAULT_BATCH_SIZE,
     signal,
   } = {}) => {
     const filter = { type: [2] };
@@ -502,34 +543,7 @@
       filter.air_date = ['<2000-01-01'];
     }
 
-    const res = await fetchWithTimeout(
-      `${BGM_API_BASE}/search/subjects?limit=${limit}&offset=${offset}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          keyword: '',
-          sort,
-          filter,
-        }),
-        signal,
-      },
-      12000
-    );
-
-    if (!res.ok) {
-      throw new Error(`探索請求失敗 (HTTP ${res.status})，請稍後再試。`);
-    }
-
-    const result = await res.json();
-    const list = Array.isArray(result.data) ? result.data : [];
-    const total = Number(result.total) || list.length;
-
-    return {
-      entries: list.map(mapBangumiSubjectEntry),
-      total,
-      hasMore: offset + list.length < total,
-    };
+    return fetchBangumiSearchBatch({ keyword: '', sort, filter }, { offset, batchSize, signal });
   };
 
   const ALLOWED_RELATIONS = new Set([

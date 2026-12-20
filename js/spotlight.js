@@ -2,14 +2,14 @@
   'use strict';
 
   const { fetchSubjectDetailsLive } = window.NaniAnime.api;
-  const { showToast, toggleWatchWithToast } = window.NaniAnime.modal;
-  const { getItemBgmId, getSiteMeta, getWatchStatus } = window.NaniAnime.store;
+  const { showToast, syncWatchActionButtons, toggleWatchWithToast } = window.NaniAnime.modal;
+  const { getItemBgmId, getSiteMeta } = window.NaniAnime.store;
   const {
     PLACEHOLDER_IMAGE,
     createStreamingBadgesFragment,
+    formatAnimeMeta,
     getCachedSubject,
     getChineseTitle,
-    toTraditional,
   } = window.NaniAnime.utils;
 
   const dom = {
@@ -51,23 +51,12 @@
 
   const syncWatchButtons = (bgmId) => {
     if (!dom.planBtn || !dom.watchedBtn) return;
-    if (!bgmId) {
-      dom.planBtn.hidden = true;
-      dom.watchedBtn.hidden = true;
-      return;
+    const hasId = Boolean(bgmId);
+    dom.planBtn.hidden = !hasId;
+    dom.watchedBtn.hidden = !hasId;
+    if (hasId) {
+      syncWatchActionButtons(dom.planBtn, dom.watchedBtn, bgmId);
     }
-    dom.planBtn.hidden = false;
-    dom.watchedBtn.hidden = false;
-
-    const status = getWatchStatus(bgmId);
-    const isPlan = status === 'plan';
-    const isWatched = status === 'watched';
-
-    dom.planBtn.classList.toggle('active-plan', isPlan);
-    dom.planBtn.textContent = isPlan ? '★ 已列想看' : '☆ 加入想看';
-
-    dom.watchedBtn.classList.toggle('active-watched', isWatched);
-    dom.watchedBtn.textContent = isWatched ? '✅ 已看過' : '✓ 標記已看過';
   };
 
   const syncIfMatches = (bgmId) => {
@@ -76,28 +65,10 @@
     }
   };
 
-  const formatMeta = (dateStr, data, item) => {
-    const parts = [];
-    if (typeof data?.rating === 'number' && data.rating > 0) {
-      parts.push(`★ ${data.rating.toFixed(1)}`);
-    }
-    parts.push(`首播：${dateStr}`);
-    const typeLabel =
-      data?.platform && data.platform !== 'TV 動畫'
-        ? toTraditional(data.platform)
-        : item?.type && item.type !== 'tv'
-          ? String(item.type).toUpperCase()
-          : '';
-    if (typeLabel) parts.push(typeLabel);
-    const epsNum = Number(data?.eps);
-    if (Number.isFinite(epsNum) && epsNum > 0) parts.push(`${epsNum} 話`);
-    return parts.join(' · ');
-  };
-
   const applyDetails = (data, dateStr, item) => {
     if (!dom.section || dom.section.hidden) return;
     if (data?.image) dom.img.src = data.image;
-    dom.meta.textContent = formatMeta(dateStr, data, item);
+    dom.meta.textContent = formatAnimeMeta(dateStr, data, item, { includeRating: true });
     dom.summary.textContent =
       data?.summary || (data?.needsTranslation ? '正在取得中文簡介...' : '目前暫無簡介資訊。');
   };
@@ -133,7 +104,7 @@
     dom.title.textContent = title;
     dom.img.alt = title;
     dom.img.src = previewDetails?.image || PLACEHOLDER_IMAGE;
-    dom.meta.textContent = formatMeta(dateStr, previewDetails, item);
+    dom.meta.textContent = formatAnimeMeta(dateStr, previewDetails, item, { includeRating: true });
     dom.summary.textContent = previewDetails?.summary || '正在載入簡介...';
 
     const badgeFrag = createStreamingBadgesFragment(item.sites, getSiteMeta());

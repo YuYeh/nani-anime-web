@@ -1301,7 +1301,9 @@ header {
 
 .load-more-wrap {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
   margin-top: 2.25rem;
 
   &[hidden] {
@@ -1314,6 +1316,61 @@ header {
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: #f3e8ff;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.pagination-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.page-btn {
+  min-width: 36px;
+  height: 36px;
+  padding: 0 0.65rem;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--text-main);
+  font-size: 0.85rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+
+  &:hover:not(:disabled):not(.active) {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+
+  &.active {
+    border-color: transparent;
+    background: var(--accent-grad);
+    color: #fff;
+    box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+
+  &:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+  }
+}
+
+.page-ellipsis {
+  padding: 0 0.25rem;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+  user-select: none;
 }
 
 .bottom-season-nav {
@@ -2146,6 +2203,7 @@ header {
   & .month-btn:not(.active),
   & .step-btn:not(.today-btn),
   & .order-toggle-btn,
+  & .page-btn:not(.active),
   & .watch-action-btn:not(.active-plan):not(.active-watched) {
     background: rgba(15, 23, 42, 0.045);
     color: var(--text-main);

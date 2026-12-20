@@ -10,6 +10,7 @@
     dom,
     getCurrentMode,
     getLastSearchKeyword,
+    getLastSearchState,
     goToCurrentSeason,
     initUI,
     isModalOpen,
@@ -19,6 +20,7 @@
     renderSkeletonGrid,
     selectSeason,
     setAnimeDatabase,
+    setOnSearchPageRequest,
     setOnStateChange,
     setStatusMessage,
     stepSeason,
@@ -125,7 +127,9 @@
   // Search with Local Database Offline Fallback
   // ============================================================================
 
-  const handleSearch = async () => {
+  const SEARCH_PAGE_SIZE = 60;
+
+  const handleSearch = async ({ page = 1, append = false } = {}) => {
     const keyword = dom.searchInput.value.trim();
     if (!keyword) {
       setStatusMessage('請先輸入動畫關鍵字！');
@@ -133,28 +137,73 @@
       return;
     }
 
-    if (getCurrentMode() === 'search' && keyword === getLastSearchKeyword() && !searchAbortController) {
+    const prevState = getLastSearchState();
+    if (
+      !append &&
+      page === 1 &&
+      getCurrentMode() === 'search' &&
+      keyword === getLastSearchKeyword() &&
+      prevState?.startPage === 1 &&
+      prevState?.endPage === 1 &&
+      !searchAbortController
+    ) {
       return;
     }
 
     cancelOngoingSearch();
     clearApiQueue();
-    renderSkeletonGrid(8);
+    if (!append) {
+      renderSkeletonGrid(8);
+      setStatusMessage(page > 1 ? `正在載入第 ${page} 頁搜尋結果...` : '搜尋中...');
+    } else if (dom.loadMoreBtn) {
+      dom.loadMoreBtn.disabled = true;
+      dom.loadMoreBtn.textContent = `正在載入 +${SEARCH_PAGE_SIZE} 部...`;
+    }
 
     const controller = new AbortController();
     searchAbortController = controller;
-    setStatusMessage('搜尋中...');
     dom.searchBtn.disabled = true;
 
     try {
-      const results = await searchAnimeSubjects(keyword, { signal: controller.signal });
+      const offset = (page - 1) * SEARCH_PAGE_SIZE;
+      const res = await searchAnimeSubjects(keyword, {
+        offset,
+        batchSize: SEARCH_PAGE_SIZE,
+        signal: controller.signal,
+      });
       if (controller.signal.aborted || getCurrentMode() !== 'search') return;
-      renderSearchResults(keyword, results, { isLocalFallback: false });
+
+      const combinedResults =
+        append && prevState?.keyword === keyword
+          ? [...prevState.results, ...res.entries]
+          : res.entries;
+      const startPage = append && prevState?.keyword === keyword ? prevState.startPage : page;
+      const endPage = page;
+
+      renderSearchResults(keyword, combinedResults, {
+        isLocalFallback: false,
+        total: res.total,
+        hasMore: res.hasMore,
+        startPage,
+        endPage,
+        appendedEntries: append && prevState?.keyword === keyword ? res.entries : null,
+      });
     } catch (err) {
       if (controller.signal.aborted) return;
       console.warn('Bangumi 搜尋 API 失敗，改用本機資料庫降級搜尋:', err);
 
-      const localItems = searchLocalDatabase(keyword, 50);
+      if (append && prevState) {
+        renderSearchResults(keyword, prevState.results, {
+          isLocalFallback: prevState.isLocalFallback,
+          total: prevState.total,
+          hasMore: prevState.hasMore,
+          startPage: prevState.startPage,
+          endPage: prevState.endPage,
+        });
+        return;
+      }
+
+      const localItems = searchLocalDatabase(keyword, SEARCH_PAGE_SIZE);
       if (localItems.length > 0) {
         const localEntries = localItems.map((item) => {
           const bgmSite = item.sites?.find((s) => s.site === 'bangumi');
@@ -165,7 +214,13 @@
             previewDetails: cached && !cached.needsTranslation ? cached : null,
           };
         });
-        renderSearchResults(keyword, localEntries, { isLocalFallback: true });
+        renderSearchResults(keyword, localEntries, {
+          isLocalFallback: true,
+          total: localEntries.length,
+          hasMore: false,
+          startPage: 1,
+          endPage: 1,
+        });
       } else {
         setStatusMessage(`搜尋失敗：${err.message}`);
       }
@@ -248,6 +303,7 @@
   const bindEvents = () => {
     bindInternalControlEvents();
     setOnStateChange(syncHashFromState);
+    setOnSearchPageRequest(({ page, append }) => handleSearch({ page, append }));
 
     // 主導覽頁籤
     dom.tabBrowseBtn.addEventListener('click', () => {
@@ -296,7 +352,7 @@
     });
 
     // 搜尋
-    dom.searchBtn.addEventListener('click', handleSearch);
+    dom.searchBtn.addEventListener('click', () => handleSearch());
     dom.searchInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') handleSearch();
     });
