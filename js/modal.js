@@ -448,8 +448,12 @@
       modalHistoryPushed = false;
     }
 
-    if (lastFocusedElement && typeof lastFocusedElement.focus === 'function') {
-      lastFocusedElement.focus();
+    if (
+      lastFocusedElement &&
+      lastFocusedElement.isConnected &&
+      typeof lastFocusedElement.focus === 'function'
+    ) {
+      lastFocusedElement.focus({ preventScroll: true });
     }
     lastFocusedElement = null;
   };

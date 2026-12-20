@@ -1012,12 +1012,105 @@
     const cards = cardRegistry.get(anchor.id);
     if (!cards || cards.size === 0) return;
     const cardEl = cards.values().next().value;
-    if (!cardEl) return;
+    if (!cardEl || !cardEl.isConnected) return;
     const newTop = cardEl.getBoundingClientRect().top;
     const delta = newTop - anchor.top;
     if (Math.abs(delta) > 2) {
-      window.scrollBy(0, delta);
+      window.scrollBy({ top: delta, behavior: 'instant' });
     }
+  };
+
+  /**
+   * 僅原地移除單張卡片（不重繪整頁網格），避免 content-visibility 重算與畫面跳動
+   */
+  const removeCardInPlace = (bgmId) => {
+    const key = String(bgmId || '');
+    const cards = cardRegistry.get(key);
+    if (!cards || cards.size === 0) return false;
+
+    const anchor = captureScrollAnchor(key);
+
+    cards.forEach((cardEl) => {
+      if (cardObserver) cardObserver.unobserve(cardEl);
+      const weekdaySection = cardEl.closest('.weekday-section');
+      cardEl.remove();
+
+      if (weekdaySection) {
+        const remaining = weekdaySection.querySelectorAll('.anime-card').length;
+        if (remaining === 0) {
+          weekdaySection.remove();
+        } else {
+          const countEl = weekdaySection.querySelector('.weekday-count');
+          if (countEl) countEl.textContent = `共 ${remaining} 部`;
+        }
+      }
+    });
+    cardRegistry.delete(key);
+
+    for (let i = currentRenderedEntries.length - 1; i >= 0; i--) {
+      if (getItemBgmId(currentRenderedEntries[i]?.item) === key) {
+        currentRenderedEntries.splice(i, 1);
+        currentRenderedOpeners.splice(i, 1);
+      }
+    }
+
+    if (currentRenderedEntries.length === 0) {
+      if (currentMode === 'watchlist') renderWatchlistResults();
+      else if (currentMode === 'browse') renderBrowseGridFromMemory();
+      else if (currentMode === 'discover') renderDiscoverGrid();
+      return true;
+    }
+
+    // 同步更新狀態列顯示數量（不觸碰其餘卡片 DOM）
+    if (currentMode === 'watchlist') {
+      const filterName =
+        watchlistFilter === 'plan'
+          ? '⭐ 想看清單'
+          : watchlistFilter === 'watched'
+            ? '✅ 已看過紀錄'
+            : '全部追番紀錄';
+      setStatusMessage(`${filterName}：共 ${currentRenderedEntries.length} 部動畫`);
+    } else if (currentMode === 'discover') {
+      const totalPages = Math.max(1, Math.ceil((discoverState.total || 0) / PAGE_SIZE));
+      const pageLabel = formatPageRangeLabel(discoverState.startPage, discoverState.endPage, totalPages);
+      const pageHint = pageLabel ? ` · ${pageLabel}` : '';
+      const regionText = REGION_LABELS[discoverRegion] ?? '日漫';
+      const tagText =
+        discoverTags.size > 0
+          ? `題材「${[...discoverTags].map((t) => toTraditional(t)).join(' + ')}」`
+          : '全題材';
+      setStatusMessage(
+        `✨ 找番探索（${regionText} · ${tagText}）：共找到 ${discoverState.total.toLocaleString()} 部，目前顯示 ${currentRenderedEntries.length} 部${pageHint}`
+      );
+    } else if (currentMode === 'browse') {
+      const activeKeys = getActiveRegionKeys();
+      const seasonName = SEASON_NAMES[currentMonth] ?? '';
+      const regionLabel = getActiveRegionLabel();
+      const rawMerged = getMergedSeasonEntries(currentYear, currentMonth);
+      const singleCache =
+        activeKeys.length === 1
+          ? completeSeasonCache.get(getSeasonCacheKey(currentYear, currentMonth, activeKeys[0]))
+          : null;
+      const totalPages = singleCache ? Math.max(1, Math.ceil((singleCache.total || 0) / PAGE_SIZE)) : 1;
+      const pageLabel = singleCache
+        ? formatPageRangeLabel(singleCache.startPage ?? 1, singleCache.endPage ?? 1, totalPages)
+        : '';
+      const pageHint = pageLabel ? ` · ${pageLabel}` : '';
+      const totalHint =
+        singleCache && (singleCache.total || 0) > rawMerged.length
+          ? `（Bangumi 該季${regionLabel}共 ${singleCache.total} 部）`
+          : '';
+      const filterNote =
+        currentRenderedEntries.length !== rawMerged.length
+          ? `，篩選後顯示 ${currentRenderedEntries.length} 部`
+          : '';
+      setStatusMessage(
+        `${currentYear} 年 ${seasonName}季（${regionLabel}）：目前顯示 ${rawMerged.length} 部${filterNote}${pageHint}${totalHint}`
+      );
+    }
+
+    restoreScrollAnchor(anchor);
+    return true;
   };
 
   const handleGlobalWatchChange = (bgmId, nextStatus) => {
@@ -1030,16 +1123,17 @@
 
     spotlight.syncIfMatches(bgmId);
 
-    // 若開啟了「隱藏已看過」且標記為已看過，或正在「我的追番」頁籤，鎖定相鄰卡片錨點後重繪，避免畫面跑掉
+    // 原地移除單張卡片（不重建整頁 DOM），確保隱藏已看過與追番清單操作時畫面完全不跑位
     if (currentMode === 'watchlist') {
-      const anchor = captureScrollAnchor(bgmId);
-      renderWatchlistResults();
-      restoreScrollAnchor(anchor);
+      const shouldRemove =
+        !nextStatus || (watchlistFilter !== 'all' && nextStatus !== watchlistFilter);
+      if (shouldRemove) {
+        removeCardInPlace(bgmId);
+      }
     } else if (hideWatched && nextStatus === 'watched') {
-      const anchor = captureScrollAnchor(bgmId);
-      if (currentMode === 'browse') renderBrowseGridFromMemory();
-      else if (currentMode === 'discover') renderDiscoverGrid();
-      restoreScrollAnchor(anchor);
+      if (currentMode === 'browse' || currentMode === 'discover') {
+        removeCardInPlace(bgmId);
+      }
     }
   };
 
@@ -1170,10 +1264,11 @@
     const openCardModal = (isGalleryStep = false) => {
       const currentTitle = titleEl.textContent || title;
       const loadedSrc = img.classList.contains('loaded') ? img.currentSrc || img.src : '';
+      const liveIndex = currentRenderedOpeners.indexOf(openCardModal);
       const gallery =
-        galleryIndex >= 0 && currentRenderedOpeners.length > 1
+        liveIndex >= 0 && currentRenderedOpeners.length > 1
           ? {
-              index: galleryIndex,
+              index: liveIndex,
               total: currentRenderedOpeners.length,
               onNavigate: (nextIdx) => {
                 const fn = currentRenderedOpeners[nextIdx];
