@@ -430,11 +430,27 @@
   };
 
   // ============================================================================
+  // Analytics (GoatCounter — GitHub Pages Only, Zero Requests on Local file://)
+  // ============================================================================
+
+  const initAnalytics = () => {
+    if (window.location.hostname !== 'yuyeh.github.io') return;
+    if (document.querySelector('script[data-goatcounter]')) return;
+
+    const script = document.createElement('script');
+    script.dataset.goatcounter = 'https://nani-anime-web.goatcounter.com/count';
+    script.async = true;
+    script.src = 'https://gc.zgo.at/count.js';
+    document.head.appendChild(script);
+  };
+
+  // ============================================================================
   // Bootstrap
   // ============================================================================
 
   const bootstrap = async () => {
     try {
+      initAnalytics();
       initUI();
       bindEvents();
       renderSkeletonGrid(8);

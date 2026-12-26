@@ -2,6 +2,7 @@
 
 [![Deploy to GitHub Pages](https://github.com/YuYeh/nani-anime-web/actions/workflows/deploy.yml/badge.svg)](https://github.com/YuYeh/nani-anime-web/actions/workflows/deploy.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Site Views](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fnani-anime-web.goatcounter.com%2Fcounter%2FTOTAL.json&query=%24.count&label=Views&color=6366f1)](https://nani-anime-web.goatcounter.com)
 
 純前端歷年新番與動畫瀏覽器，支援按年份與四季快速翻閱、題材找番探索、追番管理與自動台灣繁體化簡介對照。
 
